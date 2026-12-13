@@ -28,15 +28,28 @@ bool InstallCameraOutput(){
 }
 std::atomic<void*> cameraInputManager{nullptr};
 bool CameraGameInputBlocked(){return FreeCameraInput::blocked||FreeCameraInput::toggleHeld||FreeCameraInput::toggleRequests.load()>0;}
+bool NoNumpadBlocksBeyondKey(uintptr_t key){
+ if(!FreeCameraInput::NoNumpadActive())return false;
+ const int kc=static_cast<int>(key);
+ return kc>=FreeCameraInput::alpha0KeyCode.load()&&kc<=FreeCameraInput::alpha9KeyCode.load();
+}
+bool NoNumpadBlocksUnityKey(uintptr_t key){
+ if(!FreeCameraInput::NoNumpadActive())return false;
+ const int kc=static_cast<int>(key);
+ return kc>=48&&kc<=57;
+}
 template<size_t N> struct CameraGate {
  static void __fastcall Check(void* self,void* method){if(self)cameraInputManager=self;if(!CameraGameInputBlocked()&&cameraInputHooks[N].next)reinterpret_cast<void(__fastcall*)(void*,void*)>(cameraInputHooks[N].next)(self,method);}
  static bool __fastcall BoolInstance(void* self,uintptr_t key,void* method){return !CameraGameInputBlocked()&&cameraInputHooks[N].next&&reinterpret_cast<bool(__fastcall*)(void*,uintptr_t,void*)>(cameraInputHooks[N].next)(self,key,method);}
+ static bool __fastcall KeyBoolInstance(void* self,uintptr_t key,void* method){return !CameraGameInputBlocked()&&!NoNumpadBlocksBeyondKey(key)&&cameraInputHooks[N].next&&reinterpret_cast<bool(__fastcall*)(void*,uintptr_t,void*)>(cameraInputHooks[N].next)(self,key,method);}
  static bool __fastcall BoolStatic(uintptr_t key,void* method){return !CameraGameInputBlocked()&&cameraInputHooks[N].next&&reinterpret_cast<bool(__fastcall*)(uintptr_t,void*)>(cameraInputHooks[N].next)(key,method);}
+ static bool __fastcall KeyBoolStatic(uintptr_t key,void* method){return !CameraGameInputBlocked()&&!NoNumpadBlocksBeyondKey(key)&&cameraInputHooks[N].next&&reinterpret_cast<bool(__fastcall*)(uintptr_t,void*)>(cameraInputHooks[N].next)(key,method);}
+ static bool __fastcall UnityKeyBoolStatic(uintptr_t key,void* method){return !CameraGameInputBlocked()&&!NoNumpadBlocksUnityKey(key)&&cameraInputHooks[N].next&&reinterpret_cast<bool(__fastcall*)(uintptr_t,void*)>(cameraInputHooks[N].next)(key,method);}
  static float __fastcall AxisInstance(void* self,uintptr_t key,void* method){return CameraGameInputBlocked()||!cameraInputHooks[N].next?0.f:reinterpret_cast<float(__fastcall*)(void*,uintptr_t,void*)>(cameraInputHooks[N].next)(self,key,method);}
  static float __fastcall AxisStatic(uintptr_t key,void* method){return CameraGameInputBlocked()||!cameraInputHooks[N].next?0.f:reinterpret_cast<float(__fastcall*)(uintptr_t,void*)>(cameraInputHooks[N].next)(key,method);}
 };
-enum class CameraGateKind {Check,BoolInstance,BoolStatic,AxisInstance,AxisStatic};
-template<size_t... N> auto CameraGateFunctions(CameraGateKind kind,std::index_sequence<N...>){return std::array<void*,sizeof...(N)>{(kind==CameraGateKind::Check?reinterpret_cast<void*>(&CameraGate<N>::Check):kind==CameraGateKind::BoolInstance?reinterpret_cast<void*>(&CameraGate<N>::BoolInstance):kind==CameraGateKind::BoolStatic?reinterpret_cast<void*>(&CameraGate<N>::BoolStatic):kind==CameraGateKind::AxisInstance?reinterpret_cast<void*>(&CameraGate<N>::AxisInstance):reinterpret_cast<void*>(&CameraGate<N>::AxisStatic))...};}
+enum class CameraGateKind {Check,BoolInstance,KeyBoolInstance,BoolStatic,KeyBoolStatic,UnityKeyBoolStatic,AxisInstance,AxisStatic};
+template<size_t... N> auto CameraGateFunctions(CameraGateKind kind,std::index_sequence<N...>){return std::array<void*,sizeof...(N)>{(kind==CameraGateKind::Check?reinterpret_cast<void*>(&CameraGate<N>::Check):kind==CameraGateKind::BoolInstance?reinterpret_cast<void*>(&CameraGate<N>::BoolInstance):kind==CameraGateKind::KeyBoolInstance?reinterpret_cast<void*>(&CameraGate<N>::KeyBoolInstance):kind==CameraGateKind::BoolStatic?reinterpret_cast<void*>(&CameraGate<N>::BoolStatic):kind==CameraGateKind::KeyBoolStatic?reinterpret_cast<void*>(&CameraGate<N>::KeyBoolStatic):kind==CameraGateKind::UnityKeyBoolStatic?reinterpret_cast<void*>(&CameraGate<N>::UnityKeyBoolStatic):kind==CameraGateKind::AxisInstance?reinterpret_cast<void*>(&CameraGate<N>::AxisInstance):reinterpret_cast<void*>(&CameraGate<N>::AxisStatic))...};}
 bool InstallCameraInput(){
  if(cameraInputReady)return true;if(!host||!host->hooks||!runtime)return false;
  auto add=[](const char* assembly,const char* space,const char* klass,const char* name,const char* argument,CameraGateKind kind,bool required){
@@ -49,15 +62,15 @@ bool InstallCameraInput(){
   if(result!=BE_Result_Ok){Log(std::string("Free camera input hook failed: ")+klass+"."+name+" result="+std::to_string(int(result)));return false;}slot.target=found.method_pointer;slot.kind=int(kind);++cameraInputHookCount;return true;
  };
  bool ok=add("Input.Beyond.dll","Beyond.Input","InputManager","_CheckInput",nullptr,CameraGateKind::Check,true);
- for(auto name:{"GetKey","GetKeyOrDown","GetKeyDown","GetKeyUp"})ok=add("Input.Beyond.dll","Beyond.Input","InputManager",name,"Beyond.Input.KeyboardKeyCode",CameraGateKind::BoolInstance,true)&&ok;
+ for(auto name:{"GetKey","GetKeyOrDown","GetKeyDown","GetKeyUp"})ok=add("Input.Beyond.dll","Beyond.Input","InputManager",name,"Beyond.Input.KeyboardKeyCode",CameraGateKind::KeyBoolInstance,true)&&ok;
  for(auto name:{"GetKey","GetKeyDown","GetKeyUp"})ok=add("Input.Beyond.dll","Beyond.Input","InputManager",name,"Beyond.Input.GamepadKeyCode",CameraGateKind::BoolInstance,true)&&ok;
  ok=add("Input.Beyond.dll","Beyond.Input","InputManager","GetAxis","System.String",CameraGateKind::AxisInstance,true)&&ok;
- for(auto name:{"GetKey","GetKeyDown","GetKeyUp"})ok=add("Input.Beyond.dll","Beyond.Input","KeyboardHandler",name,"Beyond.Input.KeyboardKeyCode",CameraGateKind::BoolStatic,true)&&ok;
+ for(auto name:{"GetKey","GetKeyDown","GetKeyUp"})ok=add("Input.Beyond.dll","Beyond.Input","KeyboardHandler",name,"Beyond.Input.KeyboardKeyCode",CameraGateKind::KeyBoolStatic,true)&&ok;
  for(auto argument:{"System.String","System.Int32"}){
   for(auto name:{"GetButton","GetButtonDown","GetButtonUp"})ok=add("Rewired_Core.dll","Rewired","Player",name,argument,CameraGateKind::BoolInstance,true)&&ok;
   for(auto name:{"GetAxis","GetAxisRaw"})ok=add("Rewired_Core.dll","Rewired","Player",name,argument,CameraGateKind::AxisInstance,true)&&ok;
  }
- for(auto name:{"GetKeyInt","GetKeyDownInt","GetKeyUpInt"})ok=add("UnityEngine.InputLegacyModule.dll","UnityEngine","Input",name,"UnityEngine.KeyCode",CameraGateKind::BoolStatic,false)&&ok;
+ for(auto name:{"GetKeyInt","GetKeyDownInt","GetKeyUpInt"})ok=add("UnityEngine.InputLegacyModule.dll","UnityEngine","Input",name,"UnityEngine.KeyCode",CameraGateKind::UnityKeyBoolStatic,false)&&ok;
  for(auto name:{"GetMouseButton","GetMouseButtonDown","GetMouseButtonUp"})ok=add("UnityEngine.InputLegacyModule.dll","UnityEngine","Input",name,"System.Int32",CameraGateKind::BoolStatic,false)&&ok;
  for(auto name:{"GetAxis","GetAxisRaw"})ok=add("UnityEngine.InputLegacyModule.dll","UnityEngine","Input",name,"System.String",CameraGateKind::AxisStatic,false)&&ok;
  if(!ok){for(size_t i=0;i<cameraInputHookCount;++i)host->hooks->disable(host->hooks->context,cameraInputHooks[i].handle);cameraInputHookCount=0;return false;}

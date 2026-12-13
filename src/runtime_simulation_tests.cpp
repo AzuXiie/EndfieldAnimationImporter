@@ -933,6 +933,26 @@ StopPose("scene B restore",true);Check(pins==0&&owners.empty()&&PoseMath::SamePo
  Check(grace.Active(true,false,600)&&!grace.Active(true,false,601),"moan stops at 500 ms of separation");
  Check(grace.Active(true,true,700)&&grace.Active(true,true,1150)&&grace.Active(true,false,1649),"renewed contact extends moan without a gap");
  Check(!grace.Active(false,true,1650)&&!grace.Active(true,false,1651),"pause or climax cancels the grace period");
+ {
+  Check(ImportedAnimation::NormalizeFbxManagerAction(false,"inherit")=="none","partner FBX import normalizes inherit manager action to none");
+  Check(ImportedAnimation::NormalizeFbxManagerAction(false,"imported")=="none","partner FBX import normalizes imported manager action to none");
+  Check(ImportedAnimation::NormalizeFbxManagerAction(false,"unknown")=="none","partner FBX import normalizes unknown manager action to none");
+  Check(ImportedAnimation::NormalizeFbxManagerAction(false,"front_waist")=="front_waist","partner FBX import preserves valid manager action");
+  Check(ImportedAnimation::NormalizeFbxManagerAction(true,"front_waist")=="none","controlled FBX import always forces manager action to none");
+  auto savedDraft=workflow.draft;auto savedPose=controlledPose;auto savedAction=fbxManagerAction;auto savedJob=fbxJob;auto savedHook=hook;
+  Presets::Entry inheritEntry;inheritEntry.enabled=true;inheritEntry.target="chr_0004_pelica";inheritEntry.animation="standing";inheritEntry.controlledPose="inherit";
+  SetDraftEntry(inheritEntry);
+  Check(controlledPose=="inherit"&&fbxManagerAction=="none","SetDraftEntry keeps inherit controlledPose while normalizing fbxManagerAction to none");
+  const auto tmpFbx=std::filesystem::temp_directory_path()/L"eai_test_partner_inherit.fbx";
+  {std::ofstream out(tmpFbx,std::ios::binary);out<<"dummy";}
+  const auto tmpUtf8=tmpFbx.u8string();const std::string tmpPath(tmpUtf8.begin(),tmpUtf8.end());
+  hook=1;fbxJob=FbxJob{};fbxManagerAction="inherit";workflow.draft.target="chr_0004_pelica";
+  Check(QueueFbxImport(tmpPath,false)&&fbxJob.waiting&&fbxJob.managerAction=="none","QueueFbxImport normalizes inherit fbxManagerAction to none for partner");
+  fbxJob=FbxJob{};workflow.draft.target.clear();
+  Check(!QueueFbxImport(tmpPath,false)&&!fbxJob.waiting,"QueueFbxImport rejects partner import when target is empty");
+  std::filesystem::remove(tmpFbx);
+  hook=savedHook;fbxJob=savedJob;fbxManagerAction=savedAction;controlledPose=savedPose;workflow.draft=savedDraft;
+ }
  return failures?1:0;
 }
 

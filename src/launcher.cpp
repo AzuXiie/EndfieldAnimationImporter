@@ -69,13 +69,13 @@ bool IsGame(const fs::path& path){
  return path.is_absolute()&&_wcsicmp(path.filename().c_str(),L"Endfield.exe")==0&&fs::is_regular_file(path);
 }
 
-void SaveLauncherSettings(const fs::path& settings,const fs::path& game,bool guideSeen,bool vrMode=false){
+void SaveLauncherSettings(const fs::path& settings,const fs::path& game,bool guideSeen,bool vrMode=false,bool noNumpadMode=false){
  fs::create_directories(settings.parent_path());
  auto pending=settings;
  pending+=L"."+std::to_wstring(GetCurrentProcessId())+L".tmp";
  {
   std::ofstream out(pending,std::ios::binary|std::ios::trunc);
-  out<<Json{{"game",Utf8(game)},{"appearance_guide_seen",guideSeen},{"vr_mode",vrMode}}.dump(2);
+  out<<Json{{"game",Utf8(game)},{"appearance_guide_seen",guideSeen},{"vr_mode",vrMode},{"no_numpad_mode",noNumpadMode}}.dump(2);
   out.close();
   if(!out)throw std::runtime_error("無法儲存遊戲路徑。");
  }
@@ -108,6 +108,7 @@ struct Launcher {
  Locale locale=Locale::Chinese;
  bool guideSeen=false;
  bool vrMode=false;
+ bool noNumpadMode=false;
  std::future<Json> launch;
 
  explicit Launcher(const fs::path& local):settings(EaiPaths::AppDataDir(local)/L"launcher.json"),
@@ -117,7 +118,7 @@ struct Launcher {
    emlGame=Path(eml.value("game_executable_path",""));
    official=Path(eml.value("official_parent",""));
   }catch(const std::exception&){}
-  try{const auto data=ReadJson(settings,16384);game=Path(data.at("game").get<std::string>());guideSeen=data.value("appearance_guide_seen",false);vrMode=data.value("vr_mode",false);}
+  try{const auto data=ReadJson(settings,16384);game=Path(data.at("game").get<std::string>());guideSeen=data.value("appearance_guide_seen",false);vrMode=data.value("vr_mode",false);noNumpadMode=data.value("no_numpad_mode",false);}
   catch(const std::exception&){game=emlGame;}
   locale=UiLanguagePreference::Load(languagePath).value_or(Locale::Chinese);
  }

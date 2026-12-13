@@ -882,3 +882,30 @@ VR 渲染倍率	VR Render Scale	VR レンダリング倍率
 表情高潮連動	Expression Climax Link	表情絶頂連動
 互動聲音連動	Interaction Audio Link	インタラクション音声連動
 聲音連動開關	Enable Audio Link	音声連動スイッチ
+角色原生表情動畫	Character Facial Animations	キャラ固有の表情アニメーション
+重新掃描角色表情動畫	Rescan Facial Animations	表情アニメーションを再スキャン
+角色選單：	Character: 	キャラ選択：
+個人表情選單：	Facial Animation: 	個人表情選択：
+播放表情動畫	Play Facial Anim	表情アニメを再生
+暫停表情動畫	Pause Facial Anim	表情アニメを一時停止
+套用目前影格至工作台	Apply Frame to Studio	現在のフレームをスタジオに反映
+動畫播放軸	Animation Timeline	アニメーション再生バー
+未掃描	Not Scanned	未スキャン
+無可用表情動畫	No Facial Animations	利用可能な表情アニメなし
+通用／共用表情	Shared / Generic Expressions	汎用・共通表情
+請按「重新掃描角色表情動畫」	Click "Rescan Facial Animations"	「表情アニメーションを再スキャン」を押してください
+正在掃描角色表情動畫…	Scanning character facial animations…	キャラの表情アニメーションをスキャン中…
+說明：播放或拖曳時間軸會即時將數值反映到下方表情工作台與當前選定角色。	Tip: Playing or scrubbing updates Expression Studio sliders and the selected character live.	再生やシーク操作で、下の表情スタジオと選択中キャラに値がリアルタイム反映されます。
+請先連接遊戲入口再掃描角色表情動畫	Connect to the game first before scanning facial animations	先にゲームに接続してから表情アニメーションをスキャンしてください
+遊戲原生表情動畫接口尚未就緒	Native facial animation interfaces are not ready yet	ゲーム標準の表情アニメーション機能はまだ準備中です
+尚未掃描到原生表情動畫（請先進入可操作的遊戲場景後重試）	No native facial animations found (enter gameplay and retry)	表情アニメーションが見つかりません（操作可能なシーンで再試行してください）
+已切換表情來源角色	Switched facial animation character	表情ソースキャラを切り替えました
+已切換角色表情動畫	Switched facial animation clip	表情アニメーションを切り替えました
+角色表情動畫播放中	Facial animation playing	表情アニメーションを再生中
+角色表情動畫已暫停	Facial animation paused	表情アニメーションを一時停止しました
+已將目前影格反映至表情工作台	Applied current frame to Expression Studio	現在のフレームを表情スタジオに反映しました
+已反映至工作台槽位 	Applied to Studio slot 	スタジオのスロットに反映：
+ · 曲線 	 · Curves 	・カーブ 
+已掃描 	Scanned 	スキャン完了：
+ 組角色共 	 character groups, 	キャラ組・計
+ 個表情動畫	 facial animations	件の表情アニメ

@@ -77,6 +77,27 @@ int main(int argc,char** argv){using namespace ExternalMesh;int fail=0;auto chec
  check(damaged.ReadMod(file,dir).meshes[0].supported&&damaged.scanned==1,"corrupt cache falls back to a normal scan");
  std::filesystem::remove(cacheFile);
  write(positionFile,positions);
+ {
+  auto hideScan=scan;
+  hideScan.mods[0].meshes[0].hidden=true;
+  hideScan.mods[0].meshes[0].dirty=true;
+  hideScan.mods[0].meshes[1].dirty=false;
+  auto hiddenBuffers=Build(hideScan);
+  check(!hiddenBuffers.empty(),"hidden mesh generates culled vertex buffer");
+  bool allNaN=true,allZeroTbn=true;
+  for(int i=0;i<3;++i){
+   for(int k=0;k<3;++k)if(!std::isnan(Get<float>(hiddenBuffers[0].bytes,i*16+k*4)))allNaN=false;
+   if(Get<uint32_t>(hiddenBuffers[0].bytes,i*16+12)!=0u)allZeroTbn=false;
+  }
+  check(allNaN&&allZeroTbn,"hidden mesh writes NaN xyz and zero TBN so GPU hardware clipper discards triangles");
+  check(std::equal(positions.begin()+48,positions.end(),hiddenBuffers[0].bytes.begin()+48),
+        "non-hidden vertices stay completely untouched");
+  hideScan.mods[0].meshes[0].hidden=false;
+  auto restoredBuffers=Build(hideScan);
+  auto rp=Vertex(restoredBuffers[0].bytes,16);
+  check(std::isfinite(rp[0])&&std::isfinite(rp[1])&&std::isfinite(rp[2])&&Get<uint32_t>(restoredBuffers[0].bytes,28)==0xAB123456,
+        "clearing hidden flag restores finite transformed vertices and TBN");
+ }
  scan.mods[0].meshes.push_back(scan.mods[0].meshes[0]);scan.mods[0].meshes.back().name="unselected-shared";scan.mods[0].meshes.back().dirty=false;bool refused=false;try{Build(scan);}catch(...){refused=true;}check(refused,"unselected shared mesh refused");
  if(argc>1){auto real=EfmiBridge::Discover(std::filesystem::path(std::u8string(argv[1],argv[1]+std::strlen(argv[1]))));int supported=0,selected=0;for(auto& m:real.mods)for(auto& mesh:m.meshes){
   Probe(m,mesh);if(mesh.supported)++supported;

@@ -1,4 +1,5 @@
 #include "ahegao_expression.h"
+#include "native_facial_anim.h"
 #include "expression_studio_json.h"
 #include <cstdlib>
 #include <cmath>
@@ -528,6 +529,53 @@ int main(int argc, char** argv) {
   CHECK(decoded.slots[0].blushChannel == 3 && std::abs(decoded.slots[0].blushCap - 0.60f) < 1e-3f);
   const auto* mifuOv = decoded.FindRoleOverride("chr_0031_mifu");
   CHECK(mifuOv != nullptr && mifuOv->enabled && std::abs(mifuOv->maxRollUpDeg - 3.4f) < 1e-3f && std::abs(mifuOv->lidCloseScale - 0.55f) < 1e-3f);
+ }
+
+ // 15. Native facial animation character identification, display formatting, curve interpolation, and Studio reflection.
+ {
+  CHECK(NativeFacialAnim::IdentifyCharacterFromText("Assets/Beyond/DynamicAssets/GameData/SkeletalMorph/SkeletalMorphAnim/MorphAnimation/data_facialmorph_anim_chr_0004_pelica_sp_idle_01.asset") == "chr_0004_pelica");
+  CHECK(NativeFacialAnim::IdentifyCharacterFromText("Data/Json/SkeletalMorph/SkeletalMorphAnim/MorphAnimation/data_facialmorph_anim_laevat_show_02.json") == "chr_0016_laevat");
+  CHECK(NativeFacialAnim::IdentifyCharacterFromText("Data/Json/SkeletalMorph/SkeletalMorphAnim/Emotion/data_facialmorph_emotion_normal01.json") == "__shared__");
+
+  const auto pretty = NativeFacialAnim::FormatClipDisplayName("data_facialmorph_anim_chr_0004_pelica_sp_idle_01.json", "chr_0004_pelica", NativeFacialAnim::ClipKind::Animation, 2.5f);
+  CHECK(pretty == "sp_idle_01 (2.5s)");
+
+  NativeFacialAnim::ClipEntry clip{};
+  clip.id = "test_pelica";
+  clip.characterId = "chr_0004_pelica";
+  clip.duration = 2.0f;
+  clip.loaded = true;
+  clip.curves = {
+   {"eye_thinkcloseeyes_a_L_ctrl", {0.0f, 0.8f, 0.2f}},
+   {"eye_thinkcloseeyes_a_R_ctrl", {0.0f, 0.6f, 0.2f}},
+   {"eye_relax_a_L_ctrl", {0.0f, 0.5f, 1.0f}},
+   {"eye_relax_a_R_ctrl", {0.0f, 0.5f, 1.0f}},
+   {"brow_offset_u_L_ctrl", {0.0f, 0.6f, 0.0f}},
+   {"brow_offset_d_L_ctrl", {0.0f, 0.2f, 0.0f}},
+   {"A", {0.0f, 0.5f, 1.0f}},
+   {"mouth_custom_smile_ctrl", {0.0f, 1.0f, 0.0f}},
+   {"emotion_material_ctrl", {0.0f, 0.4f, 0.8f}}
+  };
+  std::unordered_map<std::string, NativeFacialAnim::BoneDeltaHint> hints;
+  NativeFacialAnim::BoneDeltaHint smileHint{};
+  smileHint.hasMouth = true;
+  smileHint.cornerUpMm = 4.2f;
+  smileHint.cornerWideMm = 2.6f;
+  hints["mouth_custom_smile_ctrl"] = smileHint;
+
+  StudioSlot base{};
+  base.blushChannel = 3;
+  base.blushCap = 0.85f;
+  const auto mid = NativeFacialAnim::EvaluateClipToStudioSlot(clip, 1.0f, base, &hints);
+  CHECK(mid.mappedControls >= 8);
+  CHECK(std::abs(mid.slot.eyeClose - 0.7f) < 1e-3f);
+  CHECK(std::abs(mid.slot.eyeSmile - 0.5f) < 1e-3f);
+  CHECK(std::abs(mid.slot.browOffset - 0.4f) < 1e-3f);
+  CHECK(std::abs(mid.slot.mouthA - 0.5f) < 1e-3f);
+  CHECK(std::abs(mid.slot.cornerUpMm - 4.2f) < 1e-3f);
+  CHECK(std::abs(mid.slot.cornerWideMm - 2.6f) < 1e-3f);
+  CHECK(std::abs(mid.slot.blush - 0.4f) < 1e-3f);
+  CHECK(mid.slot.blushChannel == 3 && std::abs(mid.slot.blushCap - 0.85f) < 1e-3f);
  }
 
  std::cout << "PASS: ahegao_expression_tests\n";

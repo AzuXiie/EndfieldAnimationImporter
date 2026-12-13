@@ -28,7 +28,8 @@ bool IsPenisAttachmentLabel(const std::string& lowerLabel) {
         lowerLabel == "component 9 / weap";
 }
 
-// Applies zero-scale (all-zero transform) to non-penis submeshes of the Ryu mod inside a temporary Scan copy.
+// Marks non-penis submeshes of the Ryu mod as hidden (NaN-culled in live EFMI VB0 buffer so D3D11 hardware
+// clipper discards all body/outline/shadow triangles cleanly without skinning-stretch rings).
 // Keeps penis & testicles (Mat06_07 / Mat06+Mat07) completely untouched with the user's live scale/offset/rotation.
 bool ApplyPenisOnlyLiveOverlay(EfmiBridge::Scan& scan, bool restoreOriginal = false) {
  const auto att = FindAttachmentMesh(scan);
@@ -40,9 +41,7 @@ bool ApplyPenisOnlyLiveOverlay(EfmiBridge::Scan& scan, bool restoreOriginal = fa
    if (!m.supported) continue;
    const auto lower = EfmiBridge::Lower(EfmiBridge::MeshLabel(m.name));
    if (IsPenisAttachmentLabel(lower)) continue;
-   if (!restoreOriginal) {
-    m.values = {0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f};
-   }
+   m.hidden = !restoreOriginal;
    m.dirty = true;
    touched = true;
   }
@@ -60,7 +59,7 @@ void RestorePenisOnlyLiveMesh() {
   if (!liveExternalMesh) liveExternalMesh = new ExternalMesh::LiveBuffers;
   liveExternalMesh->Queue(scanCopy, false);
   liveExternalMesh->Flush();
-  if (!mouthContact.sourceBytes.empty()) PrepareMouthGeometry();
+  if (!mouthContact.sourceBytes.empty()) { PrepareMouthGeometry(); RefreshMouthBaseline(); }
   Log("[ControlledVis] Restored Ryu live mesh buffer from PenisOnly");
  }
 }
@@ -135,7 +134,7 @@ void ActivatePenisOnlyMode(void* currentModelGo) {
   return;
  }
 
- // Case 1: Ryu — collapse all non-penis submeshes (Mat00..Mat05, Mat08) to 0 scale in live EFMI VB0 buffer!
+ // Case 1: Ryu — NaN-cull all non-penis submeshes (Mat00..Mat05, Mat08) in live EFMI VB0 buffer!
  // Penis + testicles (Mat06_07 / Mat06+Mat07) have 0 shared vertices with the body and stay 100% intact.
  if (att.ryu) {
   EaiLiquidD3D::ClearDrawSkipRules();
@@ -145,8 +144,8 @@ void ActivatePenisOnlyMode(void* currentModelGo) {
    liveExternalMesh->Queue(scanCopy, false);
    liveExternalMesh->Flush();
    controlledVis.liveMeshZeroed = true;
-   if (!mouthContact.sourceBytes.empty()) PrepareMouthGeometry();
-   Log("[ControlledVis] PenisOnly active (Ryu live zero-scale): mod=" + att.mod->name);
+   if (!mouthContact.sourceBytes.empty()) { PrepareMouthGeometry(); RefreshMouthBaseline(); }
+   Log("[ControlledVis] PenisOnly active (Ryu live NaN-cull): mod=" + att.mod->name);
   }
   return;
  }

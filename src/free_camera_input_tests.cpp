@@ -53,5 +53,29 @@ int main(){
  keys['W']=true;check(!AllReleased(),"held camera movement key keeps release guard active");
  keys['W']=false;keys[VK_F9]=true;check(!AllReleased(),"held camera hotkey keeps release guard active");
  keys[VK_F9]=false;check(AllReleased(),"releasing camera keys unlocks input suppression");
- std::puts("PASS: raw keyboard/mouse suppression, bounds, independent shortcut polling");
+ // No-Numpad Mode tests: suppress top-row 0-9 outside Building Mode and remap to EAI shortcuts.
+ Clear();enabled=false;noNumpadMode=true;inBuildingMode=false;textInputFocused=false;
+ {
+  RAWINPUT d0{};d0.header.dwType=RIM_TYPEKEYBOARD;d0.header.dwSize=offsetof(RAWINPUT,data)+sizeof(RAWKEYBOARD);d0.data.keyboard.VKey='0';d0.data.keyboard.Message=WM_KEYDOWN;
+  check(ProcessRaw(d0,sizeof(d0),true,false,600),"no-numpad 0 packet accepted");
+  check(keys['0']&&(d0.data.keyboard.Flags&RI_KEY_BREAK)&&d0.data.keyboard.Message==WM_KEYUP,"no-numpad blocks top-row 0 from game while capturing for EAI");
+  RAWINPUT d3{};d3.header.dwType=RIM_TYPEKEYBOARD;d3.header.dwSize=offsetof(RAWINPUT,data)+sizeof(RAWKEYBOARD);d3.data.keyboard.VKey='3';d3.data.keyboard.Message=WM_KEYDOWN;
+  check(ProcessRaw(d3,sizeof(d3),true,false,601),"no-numpad 3 packet accepted");
+  check(keys['3']&&(d3.data.keyboard.Flags&RI_KEY_BREAK)&&d3.data.keyboard.Message==WM_KEYUP,"no-numpad blocks top-row 3 from game");
+  check(PresetDown(2,[](int){return SHORT(0);}),"no-numpad maps top-row 3 to EAI preset 3");
+  RAWINPUT wKey{};wKey.header.dwType=RIM_TYPEKEYBOARD;wKey.header.dwSize=offsetof(RAWINPUT,data)+sizeof(RAWKEYBOARD);wKey.data.keyboard.VKey='W';wKey.data.keyboard.Message=WM_KEYDOWN;
+  check(ProcessRaw(wKey,sizeof(wKey),true,false,602)&&!(wKey.data.keyboard.Flags&RI_KEY_BREAK)&&wKey.data.keyboard.Message==WM_KEYDOWN,"no-numpad does not block non-digit keys");
+  // Enter Building Mode: top-row 0-9 must pass through to the game and not trigger EAI presets.
+  Clear();inBuildingMode=true;
+  RAWINPUT b3{};b3.header.dwType=RIM_TYPEKEYBOARD;b3.header.dwSize=offsetof(RAWINPUT,data)+sizeof(RAWKEYBOARD);b3.data.keyboard.VKey='3';b3.data.keyboard.Message=WM_KEYDOWN;
+  check(ProcessRaw(b3,sizeof(b3),true,false,610)&&!(b3.data.keyboard.Flags&RI_KEY_BREAK)&&b3.data.keyboard.Message==WM_KEYDOWN,"building mode restores top-row 0-9 to game");
+  check(!PresetDown(2,[](int key){return SHORT(key=='3'?0x8000:0);}),"building mode disables top-row EAI preset trigger");
+  check(PresetDown(2,[](int key){return SHORT(key==VK_NUMPAD3?0x8000:0);}),"physical numpad still works in building mode");
+  // Text input focused: top-row 0-9 must pass through.
+  Clear();inBuildingMode=false;textInputFocused=true;
+  RAWINPUT t1{};t1.header.dwType=RIM_TYPEKEYBOARD;t1.header.dwSize=offsetof(RAWINPUT,data)+sizeof(RAWKEYBOARD);t1.data.keyboard.VKey='1';t1.data.keyboard.Message=WM_KEYDOWN;
+  check(ProcessRaw(t1,sizeof(t1),true,false,620)&&!(t1.data.keyboard.Flags&RI_KEY_BREAK)&&t1.data.keyboard.Message==WM_KEYDOWN,"focused text input restores top-row digits");
+  noNumpadMode=false;inBuildingMode=false;textInputFocused=false;
+ }
+ std::puts("PASS: raw keyboard/mouse suppression, bounds, independent shortcut polling, no-numpad mode");
 }

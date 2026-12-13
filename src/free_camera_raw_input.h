@@ -11,7 +11,11 @@
 #include "free_camera_math.h"
 namespace FreeCameraInput {
 inline std::atomic_bool blocked{false},enabled{false},ready{false},focusLost{false},toggleHeld{false},escapeHeld{false},escapeRequested{false};
+inline std::atomic_bool noNumpadMode{false},inBuildingMode{false},textInputFocused{false};
+inline std::atomic<int> alpha0KeyCode{48},alpha9KeyCode{57};
 inline std::atomic<int> hotkey{VK_F9},toggleRequests{0},mouseX{0},mouseY{0};
+inline bool NoNumpadActive(){return noNumpadMode.load()&&!inBuildingMode.load()&&!textInputFocused.load();}
+inline bool IsTopRowDigitVk(int vk){return vk>='0'&&vk<='9';}
 inline std::array<std::atomic_bool,256> keys{},rawKeys{};
 inline std::array<std::atomic<ULONGLONG>,256> rawAt{};
 inline std::atomic<ULONGLONG> keyboardPackets{0},mousePackets{0},lastMouse{0},filteredPackets{0},blockedSince{0};
@@ -84,7 +88,8 @@ inline bool ProcessRaw(RAWINPUT& input,size_t available,bool own,bool suppress,U
   ++keyboardPackets;
   const bool isShortcut=vk==hotkey.load();
   if(isShortcut)ObserveShortcut(vk,down,own,now,true);
-  if(suppress||(isShortcut&&own&&(toggleHeld||toggleRequests.load()>0))){key.Flags|=RI_KEY_BREAK;key.Message=key.Message==WM_SYSKEYDOWN||key.Message==WM_SYSKEYUP?WM_SYSKEYUP:WM_KEYUP;++filteredPackets;}
+  const bool suppressTopDigit=NoNumpadActive()&&IsTopRowDigitVk(vk)&&(own||InteractionPanel::Editing());
+  if(suppress||suppressTopDigit||(isShortcut&&own&&(toggleHeld||toggleRequests.load()>0))){key.Flags|=RI_KEY_BREAK;key.Message=key.Message==WM_SYSKEYDOWN||key.Message==WM_SYSKEYUP?WM_SYSKEYUP:WM_KEYUP;++filteredPackets;}
   return true;
  }
  if(input.header.dwType==RIM_TYPEMOUSE){
@@ -119,7 +124,7 @@ inline bool Install(const BE_HookChainApiV1* hooks,const char* id){
  if(hooks->create(hooks->context,id,reinterpret_cast<void*>(buffer),reinterpret_cast<void*>(&Buffer),reinterpret_cast<void**>(&nextBuffer),&bufferHook)!=BE_Result_Ok){hooks->disable(hooks->context,dataHook);dataHook=0;return false;}
  ready=true;return true;
 }
-template<class Read> inline bool PresetDown(int index,Read read){if(index<0||index>=9)return false;bool camera=enabled.load();return (read(VK_NUMPAD1+index)&0x8000)!=0||(camera&&(keys[VK_NUMPAD1+index].load()||keys['1'+index].load()||(read('1'+index)&0x8000)!=0));}
+template<class Read> inline bool PresetDown(int index,Read read){if(index<0||index>=9)return false;const bool camera=enabled.load(),noNumpad=NoNumpadActive();return (read(VK_NUMPAD1+index)&0x8000)!=0||(camera&&keys[VK_NUMPAD1+index].load())||((camera||noNumpad)&&(keys['1'+index].load()||(read('1'+index)&0x8000)!=0));}
 // Polling remains available when the game does not deliver raw keyboard events.
 template<class Read> inline void Poll(Read read,bool own,ULONGLONG now){
  for(int key=1;key<256;++key){bool down=(read(key)&0x8000)!=0;auto at=rawAt[key].load();keys[key]=at&&now-at<250?rawKeys[key].load():down;}

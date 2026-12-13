@@ -154,6 +154,7 @@ struct SmcRuntimeBone {
  PoseMath::Vector3 refEuler{};
  bool hasRefEuler = false;
  AhegaoExpression::SmcBoneCategory category = AhegaoExpression::SmcBoneCategory::Other;
+ std::string nameLower;
 };
 
 struct SmcCharacterBinding {
@@ -176,6 +177,7 @@ struct SmcCharacterBinding {
  std::vector<SmcRuntimeBone> bones;
  std::array<int, kMaxBoneIds> boneIdToIdx{};
  std::array<SmcBilateralChannel, static_cast<size_t>(SmcChannelId::Count)> channels{};
+ std::unordered_map<std::string, SmcMorphSlice> namedSlices;
 };
 
 // Pure POD SEH helpers (no C++ destructors in __try blocks).
@@ -637,7 +639,12 @@ bool TryBindSmcCoreData(SmcCharacterBinding& smc, Pins& pins, const std::string&
   if (!pinnedTr) continue;
   auto& slot = smc.bones[static_cast<size_t>(i)];
   slot.state.bone = pinnedTr;
-  slot.category = AhegaoExpression::ClassifySmcBoneCategory(ObjectName(pinnedTr));
+  const std::string bName = ObjectName(pinnedTr);
+  slot.category = AhegaoExpression::ClassifySmcBoneCategory(bName);
+  slot.nameLower.resize(bName.size());
+  for (size_t k = 0; k < bName.size(); ++k) {
+   slot.nameLower[k] = static_cast<char>(std::tolower(static_cast<unsigned char>(bName[k])));
+  }
   if (i < static_cast<int>(basePoses.size())) {
    const auto& bp = basePoses[static_cast<size_t>(i)];
    if (PoseMath::Finite(bp.euler) && AhegaoExpression::Length(bp.euler) < 10000.f) {
@@ -656,6 +663,7 @@ bool TryBindSmcCoreData(SmcCharacterBinding& smc, Pins& pins, const std::string&
  }
 
  for (auto& ch : smc.channels) ch = {};
+ smc.namedSlices.clear();
 
  struct VowelDef { SmcChannelId id; const char* name; int32_t hash; };
  constexpr VowelDef kVowels[5]{
@@ -728,6 +736,7 @@ bool TryBindSmcCoreData(SmcCharacterBinding& smc, Pins& pins, const std::string&
          !SmcReadAsciiStringRaw(strObj, mName, sizeof(mName))) {
       continue;
      }
+     smc.namedSlices[mName] = {entry.id, entry.boneOffset, entry.boneLen, true};
      for (const auto& vd : kVowels) {
       auto& ch = smc.channels[static_cast<size_t>(vd.id)];
       if (!ch.Ready() && _stricmp(mName, vd.name) == 0) {

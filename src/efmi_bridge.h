@@ -23,7 +23,7 @@ inline bool Uses(const std::string& text,const std::string& variable){auto at=te
 inline std::string MeshLabel(std::string name){auto dot=name.find('.');if(dot!=name.npos&&name.substr(0,dot).find('-')!=name.npos)name=name.substr(dot+1);if(name.ends_with("_copy"))name.resize(name.size()-5);return name;}
 struct Control {std::string name,binding;float low=0,high=1,value=0;bool integer=false,dirty=false;};
 struct Resource {std::string name,file,format;int stride=0;};
-struct Mesh {std::string name,condition,section,resource,indexResource;uint64_t count=0,start=0;int64_t base=0;std::array<float,12> values{0,0,0,0,0,0,1,1,1,0,0,0};bool supported=false,dirty=false;std::string reason;};
+struct Mesh {std::string name,condition,section,resource,indexResource;uint64_t count=0,start=0;int64_t base=0;std::array<float,12> values{0,0,0,0,0,0,1,1,1,0,0,0};bool supported=false,dirty=false,hidden=false;std::string reason;};
 struct Mod {std::filesystem::path file;std::string name,space;std::vector<Control> controls;std::vector<Mesh> meshes;std::map<std::string,Resource> resources;};
 struct Scan {std::filesystem::path folder,efmiRoot;std::string reloadKey;std::vector<Mod> mods;std::vector<std::string> errors;std::filesystem::path bundledMods;};
 inline std::string ReadFile(const std::filesystem::path& file){if(std::filesystem::file_size(file)>8388608)throw std::runtime_error("INI exceeds 8 MB");std::ifstream f(file,std::ios::binary);if(!f)throw std::runtime_error("INI unreadable");return {std::istreambuf_iterator<char>(f),{}};}

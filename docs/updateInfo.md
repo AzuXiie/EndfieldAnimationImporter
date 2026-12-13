@@ -1,3 +1,84 @@
+## 4.8.2（2026-12-13）
+
+- 修正 Ryu 模型在「主控僅陰莖顯示」模式下身體出現巨大環狀拉絲殘影的問題（`src/efmi_bridge.h`、`src/external_mesh.h`、`src/controlled_visibility_runtime.inc`、`src/external_mesh_tests.cpp`）：
+  - **由歸零縮放改為 `NaN` 硬體裁切隱藏**：原本將非陰莖子網格頂點壓到 `(0, 0, 0)` 時，GPU 蒙皮矩陣仍會依骨架逆綁定偏移將頂點甩成半徑約 1 公尺的環狀三角帶；現改於 `EfmiBridge::Mesh` 新增 `hidden` 旗標，由 `ExternalMesh::Build` 將隱藏子網格的頂點座標寫為 `quiet_NaN`（stride 16 時同步歸零 packed TBN），讓 D3D11 硬體裁切器在光柵化前直接丟棄所有身體、描邊與陰影三角形，只保留乾淨完整的陰莖與睪丸網格；切回其他顯示模式時原樣還原使用者既有縮放／位移參數，並立即刷新口部／骨盆貼合基準。
+  - 同步重編更新 `EAI.Launcher.exe` 至 `4.8.2`。
+- 通過 `4.8.2` Release 編譯（`Endfield.Interaction.dll`、`EAI.Launcher.exe`）、`external_mesh_tests`（含隱藏網格 `NaN` 寫入與還原回歸測試）與全部 C++／Node 測試與部署檔案 SHA-256 核對；暫存建置目錄已移至 `artifacts/trash/`（尚未於遊戲實機驗證）。
+- 4.8.1 回退檔位於 `artifacts/rollback/4.8.1`（排除 `mod/`、快取、個人工作台設定與日誌）。
+
+## 4.8.1（2026-12-13）
+
+- 修正「導入配角 FBX / VMD」偶發／預設失敗（`動畫名稱或管理員動作設定無效` 與 `無法取得角色骨架參考`）的問題（`src/imported_animation.h`、`src/fbx_import.inc`、`src/paired_runtime.inc`、`src/diagnostic.cpp`、`src/runtime_simulation_tests.cpp`）：
+  - **修正 `fbxManagerAction` 預設值 `"inherit"` 導致配角動畫驗證失敗**：新增 `ImportedAnimation::ValidManagerAction` 與 `NormalizeFbxManagerAction`，在啟動初始化、套用校準設定、載入配對草稿、排隊轉換及匯入驗證各節點一律將 `"inherit"`／`"imported"`／未知值正規化為 `"none"`，避免介面顯示「主控預設姿勢：無」但實際寫入 `"manager_action": "inherit"` 導致所有配角匯入報錯（主控匯入原本就強制 `"none"` 而不受影響）。
+  - **配角 FBX / VMD 匯入前自動確保互動角色實例存在**：在 `PumpFbxImport` 掃描配角骨架前呼叫 `EnsureInteractionPartner(fbxJob.target)`，若玩家切換場景／主控導致已生成的非隊伍角色被自動移除，或直接於下拉選單切換互動角色尚未手動生成，匯入時自動生成並取得正確骨架與 `Mesh.bindposes`；未選取互動角色時則於排隊階段即給予明確提示。
+  - **多片段 ID 去重與失敗診斷強化**：同一 FBX 多段動畫截斷 ID 撞名時自動附加 `_2`、`_3` 後綴去重，驗證失敗時於日誌記錄 `id`、`name_bytes`、`manager_action`、`actor` 與 `target` 以便排查。
+  - 同步重編更新 `EAI.Launcher.exe` 至 `4.8.1`。
+- 通過 `4.8.1` Release 編譯（`Endfield.Interaction.dll`、`EAI.Launcher.exe`）、`runtime_simulation_tests`（含 `"inherit"` 配角匯入回歸測試）等全部 C++ 單元測試、4 項 Node 前端／翻譯測試與部署檔案 SHA-256 核對；暫存建置目錄已移至 `artifacts/trash/`（尚未於遊戲實機驗證）。
+- 4.8.0 回退檔位於 `artifacts/rollback/4.8.0`（排除 `mod/`、快取、個人工作台設定與日誌）。
+
+## 4.8.0（2026-12-13）
+
+- 於獨立啟動器（`EAI.Launcher.exe`）新增 **「無小鍵盤模式」** 開關，並實作非建築模式自動攔截與主鍵盤 `0～9` 轉發為 EAI 快捷鍵（`src/launcher.cpp`、`src/launcher_window.inc`、`src/standalone_launch.inc`、`src/free_camera_raw_input.h`、`src/free_camera_runtime.inc`、`src/overlay_panel.h`、`src/overlay_panel.cpp`、`src/diagnostic.cpp`、`src/free_camera_input_tests.cpp`）：
+  - **啟動器開關與持久化**：於「啟動遊戲」、「VR 模式」旁新增三語（繁中／英／日）「☐／☑ 無小鍵盤模式」切換按鈕，設定自動保存於 `launcher.json` 並於啟動時同步寫入 `vr-launch.json` 與 `EAI_NO_NUMPAD_MODE` 環境變數。
+  - **建築／工廠模式自動偵測**：在遊戲執行期每 100 ms 輪詢 `RemoteFactoryManager`（`get_inBuildMode`、`get_inTopView`、`get_isInPipeFigureMode`、`get_isRemoteTopViewActive`）、`RemoteFactoryInteract`（`get_isInBuildingMode`、`get_isInConveyorMode`、`get_isInBlueprintMode`）與 `WorldInfo.get_inFactoryMode`，以及 `InputManager.m_hasFocusedInputFiled`（遊戲文字輸入框焦點）。
+  - **雙層遊戲按鍵攔截與 EAI 轉發**：開啟無小鍵盤模式且「不在建築模式、未聚焦遊戲文字框」時，於 Raw Input（`GetRawInputData`／`GetRawInputBuffer`）與遊戲輸入鉤子（`Beyond.Input.InputManager`、`KeyboardHandler`、`UnityEngine.Input`）同步停用主鍵盤 `0～9` 傳入遊戲，並將主鍵盤 `0` 映射為開啟／關閉 EAI 面板、主鍵盤 `1～9` 映射為 EAI 9 組快捷鍵；進入建築模式或輸入文字時自動交還主鍵盤 `0～9` 給遊戲。
+  - 同步重編更新 `EAI.Launcher.exe` 至 `4.8.0`。
+- 通過 `4.8.0` Release 編譯（`Endfield.Interaction.dll`、`EAI.Launcher.exe`）、`free_camera_input_tests` 等 8 項 C++ 單元測試、4 項 Node 前端／翻譯測試與部署檔案 SHA-256 核對；暫存建置目錄已移至 `artifacts/trash/`（尚未於遊戲實機驗證）。
+- 4.7.5 回退檔位於 `artifacts/rollback/4.7.5`（排除 `mod/`、快取、個人工作台設定與日誌）。
+
+## 4.7.5（2026-12-13）
+
+- 修正 `4.7.4` 全域標籤樹因延遲初始化而印出 `nodes=0` 的問題（`src/native_facial_anim_runtime.inc`）：
+  - **直接查詢執行中 `GameplayTag` 標籤子樹**：改以 `GameplayTag.RequestTag` 查詢 `FacialMorph`、`FacialMorph/MorphAnim`、`FacialMorph/MorphAnimation`、`FacialMorph/Emotion`、`FacialMorph/Pose` 並直接呼叫 `GetTagNode()` 與 `GetSubTags()` 掃描全遊戲所有 `FacialMorph` 表情動畫、情緒與姿勢（含各角色待機／反應／劇情／未上場角色），並於 fallback 改呼叫 `GameplayTagConfigSet.get_sharedRoot()` 屬性。
+  - 同步重編更新 `EAI.Launcher.exe` 至 `4.7.5`。
+- 通過 `4.7.5` Release 編譯（`Endfield.Interaction.dll`、`EAI.Launcher.exe`）、7 項 C++ 單元測試、4 項 Node 前端／翻譯測試與部署檔案 SHA-256 核對；暫存建置目錄已移至 `artifacts/trash/`（尚未於遊戲實機驗證）。
+- 4.7.4 回退檔位於 `artifacts/rollback/4.7.4`（排除 `mod/`、快取、個人工作台設定與日誌）。
+
+## 4.7.4（2026-12-13）
+
+- 擴大「角色原生表情動畫」掃描範圍至**全角色非戰鬥／待機／反應／情緒／姿勢**，並修正未預載表情的即時載入（`src/native_facial_anim_runtime.inc`）：
+  - **新增 `GameplayTagConfigSet` 全域標籤樹掃描與 `CharacterEmotionBehaviour` 掃描**：毫秒內直接從遊戲全域標籤樹（`m_sharedRoot`／`m_allTags`／`m_tagId2GameplayTag`）與動畫狀態機 `CharacterEmotionBehaviour` 掃出所有 `FacialMorph` 動畫、情緒與姿勢（涵蓋待機微笑、背後注視反應、技能／劇情與尚未上場角色），取代原本會中斷的 37 萬筆二進位清單掃描，並以正規化檔名主幹自動去重合併。
+  - **修正未預載表情 JSON 載入（`ISkeletalMorphJsonAsyncHandle`）**：對 `LoadAnimation`／`LoadEmotion`／`LoadPose` 回傳的非同步 Handle 自動呼叫 `LoadImmediate()` 與 `get_result()` 並支援 `TryLoadManaged`，點選任何非戰鬥表情皆可即時解出曲線並反映至表情工作台。
+  - 同步重編更新 `EAI.Launcher.exe` 至 `4.7.4`。
+- 通過 `4.7.4` Release 編譯（`Endfield.Interaction.dll`、`EAI.Launcher.exe`）、7 項 C++ 單元測試、4 項 Node 前端／翻譯測試與部署檔案 SHA-256 核對；暫存建置目錄已移至 `artifacts/trash/`（尚未於遊戲實機驗證）。
+- 4.7.3 回退檔位於 `artifacts/rollback/4.7.3`（排除 `mod/`、快取、個人工作台設定與日誌）。
+
+## 4.7.3（2026-12-13）
+
+- 修正 `4.7.2` 切換至「表情進階設置」時因 `RefValue<RefCompressString>` 觸發連續例外造成卡死的問題（`src/native_facial_anim_runtime.inc`、`src/overlay_panel.cpp`）：
+  - **正確解開 `AssetInfo.path` 的 `RefValue<RefCompressString>`**：讀取 `ManifestDataBinary.m_dataAddress`／`m_address`／`m_length` 與 `RefValue.offset`，邊界檢查後對真正的 `RefCompressString*` 呼叫 `RefCompressString.ToString()`，不再誤呼叫繼承自 `System.ValueType.ToString()` 引發連續存取違規與 CrashSight 卡死；同時加入連續 5 次解碼失敗立即中止的熔斷保護與每幀 5 ms 分幀上限。
+  - **取消切分頁自動掃描＋新增本地清單快取（`native_facial_cache.json`）**：切換至「表情進階設置」改為瞬間開啟不觸發自動掃描；手動按「重新掃描角色表情動畫」成功後自動寫入本地快取，下次啟動遊戲直接秒讀清單。
+  - 同步重編更新 `EAI.Launcher.exe` 至 `4.7.3`。
+- 通過 `4.7.3` Release 編譯（`Endfield.Interaction.dll`、`EAI.Launcher.exe`）、7 項 C++ 單元測試、4 項 Node 前端／翻譯測試與部署檔案 SHA-256 核對；暫存建置目錄已移至 `artifacts/trash/`（尚未於遊戲實機驗證）。
+- 4.7.2 回退檔位於 `artifacts/rollback/4.7.2`（排除 `mod/`、快取、個人工作台設定與日誌）。
+
+## 4.7.2（2026-12-12）
+
+- 修正 `4.7.1` 原生表情動畫掃描回傳 0 筆的問題（`src/native_facial_anim_runtime.inc`）：
+  - **修正 `NfLooksLikePtr` 對 C 字串 8-byte 對齊誤擋**：移除 8-byte 對齊限制（僅檢查合法使用者空間位址並由 SEH 保護），修復 `NfSafeObjectGetClass`／`NfSafeClassGetName` 誤拒 `global-metadata.dat` 非對齊類別名導致 `ResourceManager` 與快取字典皆無法掃描的問題。
+  - **自動偵測 `ResourceManager.CheckExistsJson` 路徑格式**（`Data/Json/...json`、相對路徑或無副檔名）並加上 manifest 表情／Morph 範例路徑診斷記錄。
+  - 同步重編更新 `EAI.Launcher.exe` 至 `4.7.2`。
+- 通過 `4.7.2` Release 編譯（`Endfield.Interaction.dll`、`EAI.Launcher.exe`）、7 項 C++ 單元測試、4 項 Node 前端／翻譯測試與部署檔案 SHA-256 核對；暫存建置目錄已移至 `artifacts/trash/`（尚未於遊戲實機驗證）。
+- 4.7.1 回退檔位於 `artifacts/rollback/4.7.1`（排除 `mod/`、快取、個人工作台設定與日誌）。
+
+## 4.7.1（2026-12-12）
+
+- 修正於「表情進階設置」點擊／觸發角色原生表情動畫掃描立即崩潰的問題（`src/native_facial_anim_runtime.inc`）：
+  - **修正 `ManifestDataBinary.assetInfoDictionary` `ref AssetInfo` 原始指標解析**：列舉器 `get_current()` 回傳的是指向記憶體映射檔的未裝箱 `AssetInfo*`（前 8 bytes 為 `pathHashHead` 雜湊值），改由 `il2cpp_method_get_return_type`／`il2cpp_type_is_byref` 與巢狀 `AssetInfo` 類別取得欄位偏移（`-0x10`），不再對未裝箱結構誤呼 `object_get_class()` 導致 `0xC0000005` 崩潰。
+  - **全面 SEH 反射防護與分幀掃描**：替換所有原生表情掃描中的 `object_get_class`／`class_get_fields`／`class_get_method_from_name`／`class_is_valuetype` 為 SEH 保護包裝；將執行期資源清單列舉改為每幀上限 10 ms 的分幀掃描並顯示即時進度與各角色數量統計，消除單幀卡頓。
+  - 同步重編更新 `EAI.Launcher.exe` 至 `4.7.1`。
+- 通過 `4.7.1` Release 編譯（`Endfield.Interaction.dll`、`EAI.Launcher.exe`）、7 項 C++ 單元測試、4 項 Node 前端／翻譯測試與部署檔案 SHA-256 核對；暫存建置目錄已移至 `artifacts/trash/`（尚未於遊戲實機驗證）。
+- 4.7.0 回退檔位於 `artifacts/rollback/4.7.0`（排除 `mod/`、快取、個人工作台設定與日誌）。
+
+## 4.7.0（2026-12-12）
+
+- 於「表情進階設置」新增 **角色原生表情動畫掃描與時間軸播放工作台連動**（`src/native_facial_anim.h`、`src/native_facial_anim_runtime.inc`、`src/smc_expression_driver.inc`、`src/diagnostic.cpp`、`src/overlay_panel.h`、`src/overlay_panel.cpp`、`ui/index.html`、`ui/translations.tsv`、`src/language_catalog.h`、`ui/language-catalog.js`、`src/ahegao_expression_tests.cpp`）：
+  - **三層原生表情資產掃描**：自動掃描遊戲執行期資源清單（`ResourceManager` manifest）、已載入之 `SkeletalMorphAnimSO`／`EmotionSO`／`PoseSO`、`AnimationConfig` 與快取，以及標準角色表情 JSON 路徑，依角色分組列於「角色選單 → 個人表情選單」（開啟分頁時自動掃描一次，亦可隨時點擊重新掃描）。
+  - **動畫播放軸與即時工作台反映**：支援播放／暫停、拖曳動畫播放軸（`0 ～ 片長`）與單鍵套用目前影格，將曲線在當下時間點求得的原生 `SkeletalMorph` 控制權重（含依當前角色 `SMC` 骨架位移向頭空間投影的口唇微雕換算）直接寫入目前作用中的表情工作台欄位並即時套用至當前選定角色；手動微調工作台滑桿時自動暫停動畫方便保存自然預設。
+  - 補齊中／英／日語翻譯（共 902 筆），並同步重編更新 `EAI.Launcher.exe` 至 `4.7.0`。
+- 通過 `4.7.0` Release 編譯（`Endfield.Interaction.dll`、`EAI.Launcher.exe`）、`ahegao_expression_tests`、`ejaculation_liquid_tests`、`vr_math_tests`、`breast_physics_tests`、`panel_layout_tests`、`language_tests`、`eml_connection_tests`、4 項 Node 前端／翻譯測試與部署檔案 SHA-256 核對；暫存建置目錄已移至 `artifacts/trash/`（尚未於遊戲實機驗證）。
+- 4.6.3 回退檔位於 `artifacts/rollback/4.6.3`（排除 `mod/`、快取、個人工作台設定與日誌）。
+
 ## 4.6.3（2026-12-11）
 
 - 修正群P模式分身達到高潮時誤由本尊射精的問題，改為 **每個群P分身擁有獨立的 3D 射精與溢出模擬實例**（`src/ejaculation_liquid_runtime.inc`、`src/group_playback.inc`、`src/diagnostic.cpp`）：
