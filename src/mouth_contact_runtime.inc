@@ -881,7 +881,8 @@ void PumpMouth(float dt){
   if(mouthContact.target==Off)mouthContact.status="吸附未啟用";
   return;
  }
- if(!pose.pins||pose.mode!=Mode::Custom||lastControlled!="chr_0002_endminm"||
+ const std::string activeMainId = Living(pose.model) ? Presets::Identity(ObjectName(pose.model)) : lastControlled;
+ if(!pose.pins||pose.mode!=Mode::Custom||!Presets::MaleAdministrator(activeMainId)||
     !leases->owns(pose.root,id,pose.lease)||!leases->owns(pose.reverse.root,id,pose.reverse.lease)){
   ClearMouthBinding();mouthContact.attemptedTarget=0;
   mouthContact.status="等待男管理員播放配對動畫";

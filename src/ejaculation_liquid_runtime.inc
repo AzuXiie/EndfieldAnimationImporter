@@ -962,7 +962,25 @@ EjaculationLiquid::EmitMode DetectCurrentEmitMode(PoseMath::Vector3& outA, PoseM
  return EjaculationLiquid::EmitMode::ExternalShoot;
 }
 
+bool ActiveMainSupportsEjaculation() {
+ if (groupMainModel) {
+  return Living(groupMainModel) && Presets::MaleAdministrator(Presets::Identity(ObjectName(groupMainModel)));
+ }
+ if (pose.pins && Living(pose.model)) {
+  return Presets::MaleAdministrator(Presets::Identity(ObjectName(pose.model)));
+ }
+ return Presets::MaleAdministrator(lastControlled);
+}
+
 void TriggerEjaculationBurst(const char* source) {
+ if (!ActiveMainSupportsEjaculation()) {
+  if (source && std::string_view(source) == "test_button") {
+   panelStatus = "僅男性管理員主控支援射精效果";
+  }
+  Log(std::string("[Liquid] Skipped ejaculation burst (non-male-Endmin controlled, source=") +
+      (source ? source : "") + ")");
+  return;
+ }
  PoseMath::Vector3 posA = liquidState.lastTipPos;
  PoseMath::Vector3 posB = liquidState.lastOriginB;
  PoseMath::Vector3 dir = liquidState.lastTipDir;
@@ -986,6 +1004,9 @@ void StepExtraLiquidSim(EjaculationLiquid::Simulation& sim,
                         PoseMath::Vector3& lastA, PoseMath::Vector3& lastB,
                         PoseMath::Vector3& lastDir, float& lastFloorY, bool& hasOrigin,
                         bool triggerBurst, const char* source, float dt) {
+ if (triggerBurst && !ActiveMainSupportsEjaculation()) {
+  triggerBurst = false;
+ }
  if (triggerBurst) {
   float shaftSc = sim.shaftRadiusScale;
   PoseMath::Vector3 posA = lastA, posB = lastB, dir = lastDir;

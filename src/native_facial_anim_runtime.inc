@@ -87,7 +87,10 @@ struct NativeFacialRuntime {
 
  std::vector<NativeFacialAnim::ClipEntry> clips;
  std::vector<std::string> characterOrder; // Sorted character IDs that have >= 1 clip.
+ std::set<std::string> validatedCharacters;
  std::unordered_map<std::string, size_t> clipIndexById;
+ std::unique_ptr<Pins> clipPins;
+ std::unordered_map<std::string, void*> clipObjById;
  std::unordered_map<std::string, NativeFacialAnim::BoneDeltaHint> cachedBoneHints;
  void* cachedHintSmcCore = nullptr;
  std::string cachedHintIdentity;
@@ -109,6 +112,9 @@ struct NativeFacialRuntime {
  void* clsCharEmotionBeh = nullptr;
  void* clsTagConfigSet = nullptr;
  void* clsGameplayTag = nullptr;
+ void* clsAnimator = nullptr;
+ void* clsRuntimeAnimCtrl = nullptr;
+ void* clsAnimClip = nullptr;
 
  void* mtdRmGetInstance = nullptr;
  void* mtdRmCheckExistsJson = nullptr;
@@ -132,6 +138,11 @@ struct NativeFacialRuntime {
  void* mtdTagGetSubTags = nullptr;
  void* mtdCurveEvaluate = nullptr;
  void* mtdCurveGetLength = nullptr;
+ void* mtdAnimatorGetCtrl = nullptr;
+ void* mtdCtrlGetClips = nullptr;
+ void* mtdAnimClipGetLen = nullptr;
+ void* mtdAnimClipSample = nullptr;
+ void* mtdAnimClipGetEvents = nullptr;
 
  NativeFacialAnim::ClipEntry* SelectedClip() {
   auto it = clipIndexById.find(selectedClipId);
@@ -356,6 +367,9 @@ bool NfResolveContracts() {
  nativeFacial.clsCharEmotionBeh = NfFindClass("Beyond.Gameplay.View.Animation", "CharacterEmotionBehaviour");
  nativeFacial.clsTagConfigSet = NfFindClass("Beyond.Gameplay", "GameplayTagConfigSet");
  nativeFacial.clsGameplayTag = NfFindClass("Beyond.Gameplay.Core", "GameplayTag");
+ nativeFacial.clsAnimator = NfFindClass("UnityEngine", "Animator");
+ nativeFacial.clsRuntimeAnimCtrl = NfFindClass("UnityEngine", "RuntimeAnimatorController");
+ nativeFacial.clsAnimClip = NfFindClass("UnityEngine", "AnimationClip");
 
  auto gm = [&](void* cls, const char* name, int argc) -> void* {
   return cls ? NfSafeClassGetMethod(cls, name, argc) : nullptr;
@@ -382,6 +396,11 @@ bool NfResolveContracts() {
  nativeFacial.mtdTagGetSubTags = gm(nativeFacial.clsGameplayTag, "GetSubTags", 0);
  nativeFacial.mtdCurveEvaluate = gm(nativeFacial.clsAnimCurve, "Evaluate", 1);
  nativeFacial.mtdCurveGetLength = gm(nativeFacial.clsAnimCurve, "get_length", 0);
+ nativeFacial.mtdAnimatorGetCtrl = gm(nativeFacial.clsAnimator, "get_runtimeAnimatorController", 0);
+ nativeFacial.mtdCtrlGetClips = gm(nativeFacial.clsRuntimeAnimCtrl, "get_animationClips", 0);
+ nativeFacial.mtdAnimClipGetLen = gm(nativeFacial.clsAnimClip, "get_length", 0);
+ nativeFacial.mtdAnimClipSample = gm(nativeFacial.clsAnimClip, "SampleAnimation", 2);
+ nativeFacial.mtdAnimClipGetEvents = gm(nativeFacial.clsAnimClip, "get_events", 0);
 
  Log("NativeFacial contracts: rm=" + std::to_string(nativeFacial.clsResourceManager != nullptr) +
      " loader=" + std::to_string(nativeFacial.clsJsonAssetLoader != nullptr) +
@@ -389,7 +408,9 @@ bool NfResolveContracts() {
      " tag=" + std::to_string(nativeFacial.clsGameplayTag != nullptr) +
      " emoBeh=" + std::to_string(nativeFacial.clsCharEmotionBeh != nullptr) +
      " defTagPath=" + std::to_string(nativeFacial.mtdDefineGetAnimPathByTag != nullptr) +
-     " curveEval=" + std::to_string(nativeFacial.mtdCurveEvaluate != nullptr));
+     " curveEval=" + std::to_string(nativeFacial.mtdCurveEvaluate != nullptr) +
+     " animClip=" + std::to_string(nativeFacial.clsAnimClip != nullptr) +
+     " sample=" + std::to_string(nativeFacial.mtdAnimClipSample != nullptr));
  return nativeFacial.mtdCurveEvaluate != nullptr;
 }
 
@@ -620,6 +641,8 @@ bool NfShouldAcceptMorphPath(std::string_view lowerPath) {
  if (lowerPath.find("lip_sync") != std::string_view::npos || lowerPath.find("lipsync") != std::string_view::npos) return false;
  if (lowerPath.find("lipbase") != std::string_view::npos) return false;
  if (lowerPath.find("avatar_") != std::string_view::npos) return false;
+ if (lowerPath.find("smallcar_") != std::string_view::npos) return false;
+ if (lowerPath.find("emotion_facial") != std::string_view::npos || lowerPath.find("pose_facial") != std::string_view::npos) return false;
  if (lowerPath.find("facialmorph") != std::string_view::npos) return true;
  if (lowerPath.find("skeletalmorph") != std::string_view::npos &&
      (lowerPath.find("anim") != std::string_view::npos ||
@@ -767,6 +790,7 @@ bool NfRegisterFromGameplayTag(int32_t tagId, const std::string& tagName, int fo
 
  // Use assetPath stem if available so it matches s_assetCache names cleanly; fallback to tagName.
  const std::string displayBase = !assetPath.empty() ? assetPath : tagName;
+ if (!NfShouldAcceptMorphPath(NativeFacialAnim::ToLowerAscii(displayBase))) return false;
  return NfRegisterCandidate(displayBase, assetPath, jsonPath, pathHash, kind) != nullptr;
 }
 
@@ -1866,9 +1890,783 @@ void* NfUnwrapAsyncHandle(void* obj) {
  return obj;
 }
 
+// ---- Unity Animator / AnimationClip Facial Scanner & Non-Destructive Sampler ----
+
+bool NfShouldAcceptUnityClipName(const std::string& lowerName, bool fromCharacterAnimator) {
+ if (lowerName.empty()) return false;
+ // Reject obvious non-facial technical / locomotion / weapon / VFX noise.
+ static constexpr const char* kReject[]{
+  "weapon_", "vfx_", "fx_", "cam_", "camera_", "cloth_", "hair_", "skirt_", "wing_",
+  "walk_", "run_", "sprint_", "jump_", "fall_", "climb_", "swim_", "dash_", "dodge_",
+  "ladder", "rope", "zipline", "glide", "slide", "additive", "aim_", "foot_"
+ };
+ for (const char* r : kReject) {
+  if (lowerName.find(r) != std::string::npos) return false;
+ }
+ // Accept clips likely to contain special idle, camera reaction, emotion, talk, show, or facial performance.
+ static constexpr const char* kKeep[]{
+  "idle", "relax", "react", "sp_", "_sp", "sp1", "sp2", "sp3", "special", "leisure",
+  "face", "facial", "emo", "smile", "laugh", "angry", "sad", "shy", "worry", "think",
+  "look", "turn", "show", "perform", "lobby", "charinfo", "gacha", "talk", "dialog",
+  "cutscene", "greet", "victory", "pose", "sit", "sleep", "tired", "surprise"
+ };
+ for (const char* k : kKeep) {
+  if (lowerName.find(k) != std::string::npos) return true;
+ }
+ // For clips directly attached to a live character Animator, allow non-combat clips too if not rejected above.
+ if (fromCharacterAnimator && lowerName.find("attack") == std::string::npos &&
+     lowerName.find("skill") == std::string::npos && lowerName.find("hit") == std::string::npos &&
+     lowerName.find("blown") == std::string::npos && lowerName.find("dead") == std::string::npos) {
+  return true;
+ }
+ return false;
+}
+
+void NfInspectAnimationClipEvents(void* clipObj, const std::string& forcedCharId) {
+ if (!clipObj || !nativeFacial.mtdAnimClipGetEvents) return;
+ Pins local;
+ bool ok = false;
+ void* evArr = local.Keep(NfInvoke(nativeFacial.mtdAnimClipGetEvents, clipObj, nullptr, &ok));
+ if (!ok || !evArr) return;
+ NfCollectionView view{};
+ if (!NfOpenCollection(evArr, view, 256)) return;
+ const int offStr = NfFieldOffset(view.elemClass, "m_StringParameter");
+ const int offFn = NfFieldOffset(view.elemClass, "m_FunctionName");
+ for (int i = 0; i < view.count; ++i) {
+  const void* elem = nullptr;
+  int shift = 0;
+  if (!NfGetElementBase(view, i, elem, shift)) continue;
+  std::string sp, fn;
+  if (offStr >= 16) {
+   void* s = nullptr;
+   if (SmcReadPointerAtRaw(elem, offStr + shift, &s) && s) NfReadUtf8StringRaw(s, sp);
+  }
+  if (offFn >= 16) {
+   void* s = nullptr;
+   if (SmcReadPointerAtRaw(elem, offFn + shift, &s) && s) NfReadUtf8StringRaw(s, fn);
+  }
+  const std::string lowSp = NativeFacialAnim::ToLowerAscii(sp);
+  if (lowSp.find("facialmorph") != std::string::npos || lowSp.find("emotion") != std::string::npos || lowSp.find("morph") != std::string::npos) {
+   Log("NativeFacial AnimEvent morph ref: fn=" + fn + " param=" + sp + " char=" + forcedCharId);
+   NfRegisterFromGameplayTag(0, sp, 0);
+  }
+ }
+}
+
+void NfScanAnimatorClips(int& outHits) {
+ outHits = 0;
+ if (!nativeFacial.clsAnimClip || !nativeFacial.mtdAnimClipGetLen || !nativeFacial.mtdAnimClipSample) return;
+ if (!nativeFacial.clipPins) nativeFacial.clipPins = std::make_unique<Pins>();
+
+ std::set<void*> seenClips;
+ int totalSeen = 0;
+ std::vector<std::string> sampleNames;
+
+ auto considerClip = [&](void* clipObj, const std::string& forcedCharId, bool fromAnimator) {
+  if (!clipObj || !Living(clipObj) || !seenClips.insert(clipObj).second) return;
+  ++totalSeen;
+  const std::string rawName = ObjectName(clipObj);
+  if (rawName.empty()) return;
+  const std::string low = NativeFacialAnim::ToLowerAscii(rawName);
+  if (!NfShouldAcceptUnityClipName(low, fromAnimator)) return;
+
+  float length = 0.f;
+  bool ok = false;
+  void* boxedLen = NfInvoke(nativeFacial.mtdAnimClipGetLen, clipObj, nullptr, &ok);
+  const void* lenPtr = (ok && boxedLen) ? runtime->object_unbox(runtime->context, boxedLen) : nullptr;
+  if (lenPtr) length = *static_cast<const float*>(lenPtr);
+  if (!std::isfinite(length) || length < 0.05f || length > 120.f) return;
+
+  std::string charId = forcedCharId;
+  if (charId.empty() || charId == "__shared__") {
+   charId = NativeFacialAnim::IdentifyCharacterFromText(rawName);
+  }
+  if (charId.empty() || charId == "__shared__") return; // Only register clips bound to an identifiable character.
+
+  NfInspectAnimationClipEvents(clipObj, charId);
+
+  const std::string regName = "uclip:" + charId + ":" + rawName;
+  auto* entry = NfRegisterCandidate(regName, {}, {}, 0, NativeFacialAnim::ClipKind::UnityClip, charId);
+  if (entry) {
+   entry->name = rawName;
+   entry->duration = length;
+   entry->displayName = NativeFacialAnim::FormatClipDisplayName(rawName, entry->characterId, NativeFacialAnim::ClipKind::UnityClip, length);
+   nativeFacial.clipPins->Keep(clipObj);
+   nativeFacial.clipObjById[entry->id] = clipObj;
+   ++outHits;
+   if (sampleNames.size() < 20) sampleNames.push_back(charId + ":" + rawName + "(" + std::to_string(int(length * 10.f) / 10.f) + "s)");
+  }
+ };
+
+ auto scanActorGo = [&](void* go, const std::string& charId) {
+  if (!Living(go) || !animator.type_object || !nativeFacial.mtdAnimatorGetCtrl || !nativeFacial.mtdCtrlGetClips) return;
+  Pins local;
+  bool inactive = true;
+  void* args[]{animator.type_object, &inactive};
+  void* arr = local.Keep(Call(Components, go, args));
+  int dim = 0, count = 0;
+  void* lenArgs[]{&dim};
+  if (!arr || !Value(Length, arr, count, lenArgs) || count <= 0 || count > 32) return;
+  for (int i = 0; i < count; ++i) {
+   void* iArgs[]{&i};
+   void* anim = local.Keep(Call(Item, arr, iArgs));
+   if (!Living(anim)) continue;
+   bool ok = false;
+   void* ctrl = local.Keep(NfInvoke(nativeFacial.mtdAnimatorGetCtrl, anim, nullptr, &ok));
+   if (!ok || !Living(ctrl)) continue;
+   void* clipsArr = local.Keep(NfInvoke(nativeFacial.mtdCtrlGetClips, ctrl, nullptr, &ok));
+   if (!ok || !clipsArr) continue;
+   NfCollectionView view{};
+   if (!NfOpenCollection(clipsArr, view, 1024)) continue;
+   for (int j = 0; j < view.count; ++j) {
+    const void* elem = nullptr;
+    int shift = 0;
+    if (!NfGetElementBase(view, j, elem, shift)) continue;
+    void* cObj = nullptr;
+    if (view.elemIsValueType) continue;
+    cObj = const_cast<void*>(elem);
+    considerClip(cObj, charId, true);
+   }
+  }
+ };
+
+ // 1. Live controlled actor + all squad partners + spawned character.
+ {
+  Pins local;
+  void* mainEnt = local.Keep(Call(Main));
+  void* mainMod = mainEnt ? local.Keep(Call(Model, mainEnt)) : nullptr;
+  void* mainGo = mainMod ? local.Keep(Call(ModelGo, mainMod)) : nullptr;
+  if (Living(mainGo)) {
+   scanActorGo(mainGo, Presets::Identity(ObjectName(mainGo)));
+  }
+  EachPartner(local, [&](void*, void* partnerGo, int) {
+   if (Living(partnerGo)) {
+    scanActorGo(partnerGo, Presets::Identity(ObjectName(partnerGo)));
+   }
+  });
+ }
+
+ // 2. All other loaded AnimationClips in memory (e.g. recently viewed / preloaded characters).
+ if (methods[ResourcesFindAll].resolved.method_info && nativeFacialIl2Cpp.EnsureLoaded()) {
+  void* ilType = nativeFacialIl2Cpp.class_get_type(nativeFacial.clsAnimClip);
+  void* sysType = ilType ? nativeFacialIl2Cpp.type_get_object(ilType) : nullptr;
+  if (sysType) {
+   Pins local;
+   void* args[]{sysType};
+   void* arr = local.Keep(Call(ResourcesFindAll, nullptr, args));
+   void* const* ptrs = nullptr;
+   int len = 0;
+   if (arr && SmcReadManagedArrayRaw(arr, &ptrs, &len, 16384)) {
+    for (int i = 0; i < len; ++i) {
+     void* obj = nullptr;
+     if (SmcCopyMemoryRaw(&obj, &ptrs[i], sizeof(void*)) && obj) {
+      considerClip(obj, {}, false);
+     }
+    }
+   }
+  }
+ }
+
+ std::string sampleStr;
+ for (size_t i = 0; i < sampleNames.size(); ++i) {
+  if (i) sampleStr += ", ";
+  sampleStr += sampleNames[i];
+ }
+ Log("NativeFacial animClip scan: total=" + std::to_string(totalSeen) + " registered=" + std::to_string(outHits) +
+     (sampleStr.empty() ? "" : (" samples=[" + sampleStr + "]")));
+}
+
+void* NfFindLiveCharacterGo(const std::string& charId, Pins& pins) {
+ void* mainEnt = pins.Keep(Call(Main));
+ void* mainMod = mainEnt ? pins.Keep(Call(Model, mainEnt)) : nullptr;
+ void* mainGo = mainMod ? pins.Keep(Call(ModelGo, mainMod)) : nullptr;
+ if (Living(mainGo) && Presets::Identity(ObjectName(mainGo)) == charId) return mainGo;
+ void* found = nullptr;
+ EachPartner(pins, [&](void*, void* go, int) {
+  if (!found && Living(go) && Presets::Identity(ObjectName(go)) == charId) found = go;
+ });
+ if (found) return found;
+ if (Living(ahegao.model)) return ahegao.model;
+ return mainGo;
+}
+
+bool NfSampleUnityClipFacial(NativeFacialAnim::ClipEntry& clip) {
+ auto itObj = nativeFacial.clipObjById.find(clip.id);
+ if (itObj == nativeFacial.clipObjById.end() || !Living(itObj->second) || !nativeFacial.mtdAnimClipSample) {
+  clip.loadFailed = true;
+  return false;
+ }
+ void* clipObj = itObj->second;
+
+ Pins local;
+ void* targetGo = NfFindLiveCharacterGo(clip.characterId, local);
+ if (!Living(targetGo)) {
+  clip.loadFailed = true;
+  return false;
+ }
+ void* rootTf = local.Keep(Call(GoTransform, targetGo));
+ if (!Living(rootTf)) {
+  clip.loadFailed = true;
+  return false;
+ }
+
+ // Locate Bip001_Head and facial bones under targetGo.
+ int headBudget = 4096;
+ void* headTf = BreastFind(rootTf, "Bip001_Head", local, headBudget);
+ if (!Living(headTf)) {
+  clip.loadFailed = true;
+  return false;
+ }
+
+ struct SavedTf {
+  void* tf = nullptr;
+  PoseMath::Vector3 pos{};
+  PoseMath::Quaternion rot{};
+  PoseMath::Vector3 scale{1.f, 1.f, 1.f};
+  bool hasScale = false;
+ };
+ std::vector<SavedTf> savedAll;
+ savedAll.reserve(512);
+ auto snapshotTree = [&](auto&& self, void* tf, int depth) -> void {
+  if (!Living(tf) || depth > 40 || savedAll.size() >= 1024) return;
+  SavedTf st{};
+  st.tf = tf;
+  if (Value(LocalPosition, tf, st.pos) && Value(LocalRotation, tf, st.rot)) {
+   st.hasScale = methods[LocalScale].resolved.method_info && methods[SetLocalScale].resolved.method_info &&
+                 Value(LocalScale, tf, st.scale);
+   savedAll.push_back(st);
+  }
+  int cnt = 0;
+  if (!Value(ChildCount, tf, cnt) || cnt <= 0 || cnt > 512) return;
+  for (int i = 0; i < cnt && savedAll.size() < 1024; ++i) {
+   void* args[]{&i};
+   void* ch = local.Keep(Call(Child, tf, args));
+   if (ch) self(self, ch, depth + 1);
+  }
+ };
+ snapshotTree(snapshotTree, rootTf, 0);
+ if (savedAll.empty()) {
+  clip.loadFailed = true;
+  return false;
+ }
+
+ // Gather exact facial bones under headTf so intermediate containers, scales, and eyelashes never pollute measurements.
+ enum class SampleBoneRole : uint8_t {
+  None = 0,
+  EyeLf,
+  EyeRt,
+  UpperLidCenter,
+  LowerLidCenter,
+  BrowIn,
+  BrowMid,
+  BrowOut,
+  LipMup,
+  LipMdn,
+  LipCornerL,
+  LipCornerR,
+  ToothDn,
+  Jaw,
+  HeadNub
+ };
+ auto classifySampleBone = [](const std::string& low) -> SampleBoneRole {
+  if (low == "eyelfjoint" || low == "l_eyeball_01_jnt") return SampleBoneRole::EyeLf;
+  if (low == "eyertjoint" || low == "r_eyeball_01_jnt") return SampleBoneRole::EyeRt;
+  if (low == "eyelf03joint" || low == "eyert03joint") return SampleBoneRole::UpperLidCenter;
+  if (low == "eyelf07joint" || low == "eyert07joint") return SampleBoneRole::LowerLidCenter;
+  if (low == "browlf01joint" || low == "browrt01joint" || low == "l_brow_01_jnt" || low == "r_brow_01_jnt") return SampleBoneRole::BrowIn;
+  if (low == "browlf03joint" || low == "browrt03joint" || low == "l_brow_03_jnt" || low == "r_brow_03_jnt") return SampleBoneRole::BrowMid;
+  if (low == "browlf05joint" || low == "browrt05joint" || low == "l_brow_05_jnt" || low == "r_brow_05_jnt") return SampleBoneRole::BrowOut;
+  if (low == "lipmupjoint" || low == "lips_base_f_a_01_jnt") return SampleBoneRole::LipMup;
+  if (low == "lipmdnjoint") return SampleBoneRole::LipMdn;
+  if (low == "lipldn1joint" || low == "liplup1joint" || low == "lipl1joint") return SampleBoneRole::LipCornerL;
+  if (low == "liprdn1joint" || low == "liprup1joint" || low == "lipr1joint") return SampleBoneRole::LipCornerR;
+  if (low == "facemdtoothdnjoint") return SampleBoneRole::ToothDn;
+  if (low == "jawjoint" || low == "jawdn_01_jnt") return SampleBoneRole::Jaw;
+  if (low == "bip001_headnub") return SampleBoneRole::HeadNub;
+  return SampleBoneRole::None;
+ };
+ struct SampleFaceBone {
+  void* tf = nullptr;
+  std::string lowerName;
+  SampleBoneRole role = SampleBoneRole::None;
+  bool isFacialTrack = false;
+  bool isMouth = false;
+  PoseMath::Vector3 basePosInHead{};
+  PoseMath::Quaternion baseParentFromHead{};
+  PoseMath::Quaternion baseParentToHead{};
+  PoseMath::Vector3 parentScale{1.f, 1.f, 1.f};
+  PoseMath::Vector3 baseLocalPos{};
+  PoseMath::Quaternion baseRot{};
+  PoseMath::Vector3 baseLocalScale{1.f, 1.f, 1.f};
+  bool hasBase = false;
+  bool hasLocalScale = false;
+  NativeFacialAnim::BoneTrack track;
+  float maxPosDev = 0.f;
+  float maxRotSin = 0.f;
+  float maxScaleDev = 0.f;
+ };
+ std::vector<SampleFaceBone> faceBones;
+ std::set<std::string> seenFaceBoneNames;
+ auto walkFace = [&](auto&& self, void* tf, int depth) -> void {
+  if (!Living(tf) || depth > 10 || faceBones.size() >= 180) return;
+  if (depth > 0) {
+   const std::string low = NativeFacialAnim::ToLowerAscii(ObjectName(tf));
+   const auto role = classifySampleBone(low);
+   const bool facial = NativeFacialAnim::IsFacialBoneName(low);
+   if ((role != SampleBoneRole::None || facial) && !seenFaceBoneNames.contains(low)) {
+    seenFaceBoneNames.insert(low);
+    SampleFaceBone sfb{};
+    sfb.tf = tf;
+    sfb.lowerName = low;
+    sfb.role = role;
+    sfb.isFacialTrack = facial;
+    sfb.isMouth = NativeFacialAnim::IsMouthFacialBoneName(low);
+    faceBones.push_back(std::move(sfb));
+   }
+  }
+  int cnt = 0;
+  if (!Value(ChildCount, tf, cnt) || cnt <= 0 || cnt > 256) return;
+  for (int i = 0; i < cnt && faceBones.size() < 180; ++i) {
+   void* args[]{&i};
+   void* ch = local.Keep(Call(Child, tf, args));
+   if (ch) self(self, ch, depth + 1);
+  }
+ };
+ walkFace(walkFace, headTf, 0);
+
+ auto restoreAllSaved = [&]() {
+  for (const auto& st : savedAll) {
+   if (!Living(st.tf)) continue;
+   PoseMath::Vector3 p = st.pos;
+   PoseMath::Quaternion r = st.rot;
+   WriteValue(SetLocalPosition, st.tf, p);
+   WriteValue(SetLocalRotation, st.tf, r);
+   if (st.hasScale) {
+    PoseMath::Vector3 sc = st.scale;
+    WriteValue(SetLocalScale, st.tf, sc);
+   }
+  }
+ };
+
+ if (faceBones.empty()) {
+  clip.loadFailed = true;
+  return false;
+ }
+
+ // Establish the clip's own t = 0 neutral reference pose in Bip001_Head space (eliminating live SMC/idle bias).
+ float tZero = 0.f;
+ void* zeroArgs[]{targetGo, &tZero};
+ bool zeroOk = false;
+ NfInvoke(nativeFacial.mtdAnimClipSample, clipObj, zeroArgs, &zeroOk);
+ if (!zeroOk) {
+  restoreAllSaved();
+  clip.loadFailed = true;
+  return false;
+ }
+
+ const bool canReadScale = methods[LocalScale].resolved.method_info != nullptr;
+ PoseMath::Vector3 eyeLfPos0{}, eyeRtPos0{}, lipMupPos0{}, lipMdnPos0{}, jawPos0{}, headNubPos0{};
+ PoseMath::Vector3 upLidSum0{}, lowLidSum0{};
+ int upLidCnt0 = 0, lowLidCnt0 = 0;
+ bool hasEyeLf0 = false, hasEyeRt0 = false, hasLipMup0 = false, hasLipMdn0 = false, hasJaw0 = false, hasHeadNub0 = false;
+ for (auto& fb : faceBones) {
+  if (!ResolveBoneHeadSpace(fb.tf, headTf, fb.basePosInHead, fb.baseParentFromHead)) continue;
+  if (!Value(LocalPosition, fb.tf, fb.baseLocalPos) || !PoseMath::Finite(fb.baseLocalPos)) continue;
+  if (!Rotation(fb.tf, fb.baseRot)) continue;
+  fb.baseParentToHead = PoseMath::Inverse(fb.baseParentFromHead);
+  PoseMath::Normalize(fb.baseParentToHead);
+  fb.parentScale = ResolveBoneParentScale(fb.tf, headTf);
+  if (canReadScale && Value(LocalScale, fb.tf, fb.baseLocalScale) && PoseMath::Finite(fb.baseLocalScale)) {
+   fb.hasLocalScale = true;
+  }
+  fb.hasBase = true;
+  switch (fb.role) {
+  case SampleBoneRole::EyeLf: eyeLfPos0 = fb.basePosInHead; hasEyeLf0 = true; break;
+  case SampleBoneRole::EyeRt: eyeRtPos0 = fb.basePosInHead; hasEyeRt0 = true; break;
+  case SampleBoneRole::LipMup: lipMupPos0 = fb.basePosInHead; hasLipMup0 = true; break;
+  case SampleBoneRole::LipMdn: lipMdnPos0 = fb.basePosInHead; hasLipMdn0 = true; break;
+  case SampleBoneRole::Jaw: jawPos0 = fb.basePosInHead; hasJaw0 = true; break;
+  case SampleBoneRole::HeadNub: headNubPos0 = fb.basePosInHead; hasHeadNub0 = true; break;
+  case SampleBoneRole::UpperLidCenter: upLidSum0 = AhegaoExpression::Add(upLidSum0, fb.basePosInHead); ++upLidCnt0; break;
+  case SampleBoneRole::LowerLidCenter: lowLidSum0 = AhegaoExpression::Add(lowLidSum0, fb.basePosInHead); ++lowLidCnt0; break;
+  default: break;
+  }
+ }
+
+ // Build exact calibrated HeadFrame directly from targetGo's t = 0 sampled pose.
+ AhegaoExpression::HeadFrame hf{};
+ if (hasEyeLf0 && hasEyeRt0 && (hasLipMup0 || hasLipMdn0 || hasJaw0)) {
+  const PoseMath::Vector3 anchor0 = hasLipMup0 ? lipMupPos0 : (hasLipMdn0 ? lipMdnPos0 : jawPos0);
+  const PoseMath::Vector3 upHint = (hasHeadNub0 && AhegaoExpression::Length(headNubPos0) > 0.05f)
+   ? headNubPos0
+   : PoseMath::Vector3{-1.f, 0.f, 0.f};
+  hf = AhegaoExpression::ComputeHeadFrame(eyeLfPos0, eyeRtPos0, anchor0, upHint);
+ }
+ if (!hf.valid) {
+  if (targetGo == ahegao.model && ahegao.head == headTf && ahegao.frame.valid) {
+   hf = ahegao.frame;
+  } else {
+   hf.up = {-1.f, 0.f, 0.f};
+   hf.forward = {0.f, 1.f, 0.f};
+   hf.right = {0.f, 0.f, -1.f};
+   hf.eyeScale = 1.f;
+   hf.valid = true;
+  }
+ }
+ const float srcHand = (AhegaoExpression::Dot(AhegaoExpression::Cross(hf.right, hf.up), hf.forward) >= 0.f) ? 1.f : -1.f;
+ const float eyeScale = std::clamp(hf.eyeScale, 0.70f, 1.45f);
+ float mouthScale = eyeScale;
+ if (hasEyeLf0 && hasEyeRt0 && (hasLipMup0 || hasLipMdn0)) {
+  const auto midEyes0 = AhegaoExpression::Scale(AhegaoExpression::Add(eyeLfPos0, eyeRtPos0), 0.5f);
+  const auto mouthCtr0 = (hasLipMup0 && hasLipMdn0)
+   ? AhegaoExpression::Scale(AhegaoExpression::Add(lipMupPos0, lipMdnPos0), 0.5f)
+   : (hasLipMup0 ? lipMupPos0 : lipMdnPos0);
+  const float eyeToMouth = AhegaoExpression::Length(AhegaoExpression::Subtract(midEyes0, mouthCtr0));
+  if (std::isfinite(eyeToMouth) && eyeToMouth > 0.02f && eyeToMouth < 0.25f) {
+   const float emScale = eyeToMouth / AhegaoExpression::ReferenceEyeToMouth;
+   mouthScale = std::clamp(0.5f * (eyeScale + emScale), 0.70f, 1.45f);
+  }
+ }
+ float lidGapMm = 21.0f;
+ if (upLidCnt0 > 0 && lowLidCnt0 > 0) {
+  const auto upAvg = AhegaoExpression::Scale(upLidSum0, 1.f / static_cast<float>(upLidCnt0));
+  const auto lowAvg = AhegaoExpression::Scale(lowLidSum0, 1.f / static_cast<float>(lowLidCnt0));
+  const float g = AhegaoExpression::Dot(AhegaoExpression::Subtract(upAvg, lowAvg), hf.up) * 1000.f / eyeScale;
+  if (std::isfinite(g) && g >= 12.f && g <= 40.f) lidGapMm = g;
+ }
+ const float closeDenomMm = std::clamp(lidGapMm * 0.72f, 10.f, 20.f);
+ const PoseMath::Vector3 jawOpenAxis = AhegaoExpression::Cross(hf.up, hf.forward);
+
+ constexpr int kSamples = 33;
+ const float dur = std::max(0.1f, clip.duration);
+ for (auto& fb : faceBones) {
+  if (fb.hasBase && fb.isFacialTrack) {
+   fb.track.boneNameLower = fb.lowerName;
+   fb.track.isMouth = fb.isMouth;
+   fb.track.samples.assign(kSamples, NativeFacialAnim::BoneKeySample{});
+  }
+ }
+ std::vector<float> trEyeClose(kSamples, 0.f), trEyeSmile(kSamples, 0.f);
+ std::vector<float> trGazeUp(kSamples, 0.f), trGazeDown(kSamples, 0.f), trGazeCross(kSamples, 0.f);
+ std::vector<float> trBrowUp(kSamples, 0.f), trBrowDown(kSamples, 0.f), trBrowAngry(kSamples, 0.f), trBrowSad(kSamples, 0.f);
+ std::vector<float> trMouthUp(kSamples, 0.f), trMouthDn(kSamples, 0.f), trCornerUp(kSamples, 0.f), trCornerWide(kSamples, 0.f);
+ std::vector<float> trMouthFwd(kSamples, 0.f), trTeethUp(kSamples, 0.f), trJawDeg(kSamples, 0.f);
+
+ float lidMin = 0.f, lidMax = 0.f, browMin = 0.f, browMax = 0.f, mouthMin = 0.f, mouthMax = 0.f;
+ float gazeMin = 0.f, gazeMax = 0.f, jawMin = 0.f, jawMax = 0.f;
+ float peakClose = 0.f, peakMDn = 0.f, peakCUp = 0.f, peakTeeth = 0.f, peakJaw = 0.f;
+
+ for (int s = 0; s < kSamples; ++s) {
+  float t = dur * static_cast<float>(s) / static_cast<float>(kSamples - 1);
+  if (s > 0) {
+   void* sampleArgs[]{targetGo, &t};
+   bool ok = false;
+   NfInvoke(nativeFacial.mtdAnimClipSample, clipObj, sampleArgs, &ok);
+   if (!ok) continue;
+  }
+
+  float lidDropSum = 0.f, lowLidUpSum = 0.f;
+  int lidDropCnt = 0, lowLidCnt = 0;
+  float eyePitchSum = 0.f, eyeInwardSum = 0.f;
+  int eyeGazeCnt = 0;
+  float browInUp = 0.f, browMidUp = 0.f, browOutUp = 0.f;
+  int browInCnt = 0, browMidCnt = 0, browOutCnt = 0;
+  float mUpSum = 0.f, mDnSum = 0.f, cUpSum = 0.f, cWideSum = 0.f, mFwdSum = 0.f, teethSum = 0.f, jawDeg = 0.f;
+  int mUpCnt = 0, mDnCnt = 0, cCnt = 0, mFwdCnt = 0, teethCnt = 0;
+
+  const size_t idx = static_cast<size_t>(s);
+  for (auto& fb : faceBones) {
+   if (!fb.hasBase) continue;
+
+   // 1. Capture exact local-only delta into canonical HeadFrame space for 1:1 per-bone replay (no parent double-counting!).
+   if (fb.isFacialTrack && idx < fb.track.samples.size()) {
+    auto& ks = fb.track.samples[idx];
+    const float bScale = fb.isMouth ? mouthScale : eyeScale;
+    PoseMath::Vector3 curLp{};
+    if (Value(LocalPosition, fb.tf, curLp) && PoseMath::Finite(curLp)) {
+     const PoseMath::Vector3 dpLocal{
+      (curLp.x - fb.baseLocalPos.x) * fb.parentScale.x,
+      (curLp.y - fb.baseLocalPos.y) * fb.parentScale.y,
+      (curLp.z - fb.baseLocalPos.z) * fb.parentScale.z
+     };
+     const PoseMath::Vector3 dpHeadLocal = PoseMath::Rotate(fb.baseParentToHead, dpLocal);
+     const PoseMath::Vector3 dpCanon{
+      AhegaoExpression::Dot(dpHeadLocal, hf.right) / bScale,
+      AhegaoExpression::Dot(dpHeadLocal, hf.up) / bScale,
+      AhegaoExpression::Dot(dpHeadLocal, hf.forward) / bScale
+     };
+     const float len = AhegaoExpression::Length(dpCanon);
+     if (std::isfinite(len) && len < 0.15f) {
+      ks.dpCanon = dpCanon;
+      fb.maxPosDev = std::max(fb.maxPosDev, len);
+     }
+    }
+    PoseMath::Quaternion curLr{};
+    if (Rotation(fb.tf, curLr)) {
+     auto dLocal = PoseMath::Multiply(curLr, PoseMath::Inverse(fb.baseRot));
+     auto dHead = PoseMath::Multiply(PoseMath::Multiply(fb.baseParentToHead, dLocal), fb.baseParentFromHead);
+     if (PoseMath::Normalize(dHead)) {
+      if (dHead.w < 0.f) { dHead.x = -dHead.x; dHead.y = -dHead.y; dHead.z = -dHead.z; dHead.w = -dHead.w; }
+      const PoseMath::Vector3 v{dHead.x, dHead.y, dHead.z};
+      PoseMath::Quaternion dqCanon{
+       AhegaoExpression::Dot(v, hf.right) * srcHand,
+       AhegaoExpression::Dot(v, hf.up) * srcHand,
+       AhegaoExpression::Dot(v, hf.forward) * srcHand,
+       dHead.w
+      };
+      if (PoseMath::Normalize(dqCanon)) {
+       ks.dqCanon = dqCanon;
+       const float sinHalf = std::sqrt(dqCanon.x * dqCanon.x + dqCanon.y * dqCanon.y + dqCanon.z * dqCanon.z);
+       fb.maxRotSin = std::max(fb.maxRotSin, sinHalf);
+      }
+     }
+    }
+    if (fb.hasLocalScale) {
+     PoseMath::Vector3 curSc{1.f, 1.f, 1.f};
+     if (Value(LocalScale, fb.tf, curSc) && PoseMath::Finite(curSc)) {
+      auto ratio = [](float c, float b) {
+       return std::abs(b) > 1e-4f ? std::clamp(c / b, 0.05f, 3.0f) : 1.f;
+      };
+      ks.scaleRatio = {
+       ratio(curSc.x, fb.baseLocalScale.x),
+       ratio(curSc.y, fb.baseLocalScale.y),
+       ratio(curSc.z, fb.baseLocalScale.z)
+      };
+      fb.maxScaleDev = std::max({
+       fb.maxScaleDev,
+       std::abs(ks.scaleRatio.x - 1.f),
+       std::abs(ks.scaleRatio.y - 1.f),
+       std::abs(ks.scaleRatio.z - 1.f)
+      });
+     }
+    }
+   }
+
+   // 2. Also accumulate Studio summary channels for the key landmark bones.
+   if (fb.role == SampleBoneRole::None || fb.role == SampleBoneRole::HeadNub) continue;
+   PoseMath::Vector3 curPosInHead{};
+   PoseMath::Quaternion curParentFromHead{};
+   if (!ResolveBoneHeadSpace(fb.tf, headTf, curPosInHead, curParentFromHead)) continue;
+
+   const PoseMath::Vector3 dpHead = AhegaoExpression::Subtract(curPosInHead, fb.basePosInHead);
+   const bool isMouthRole = (fb.role == SampleBoneRole::LipMup || fb.role == SampleBoneRole::LipMdn ||
+                             fb.role == SampleBoneRole::LipCornerL || fb.role == SampleBoneRole::LipCornerR ||
+                             fb.role == SampleBoneRole::ToothDn || fb.role == SampleBoneRole::Jaw);
+   const float invScale = 1000.f / (isMouthRole ? mouthScale : eyeScale);
+   const float upMm = AhegaoExpression::Dot(dpHead, hf.up) * invScale;
+   const float rightMm = AhegaoExpression::Dot(dpHead, hf.right) * invScale;
+   const float fwdMm = AhegaoExpression::Dot(dpHead, hf.forward) * invScale;
+
+   switch (fb.role) {
+   case SampleBoneRole::UpperLidCenter:
+    lidDropSum += -upMm; ++lidDropCnt;
+    lidMin = std::min(lidMin, upMm); lidMax = std::max(lidMax, upMm);
+    break;
+   case SampleBoneRole::LowerLidCenter:
+    lowLidUpSum += upMm; ++lowLidCnt;
+    lidMin = std::min(lidMin, upMm); lidMax = std::max(lidMax, upMm);
+    break;
+   case SampleBoneRole::EyeLf:
+   case SampleBoneRole::EyeRt: {
+    PoseMath::Quaternion curRot{};
+    if (Rotation(fb.tf, curRot)) {
+     auto dLocal = PoseMath::Multiply(curRot, PoseMath::Inverse(fb.baseRot));
+     auto parentToHead = PoseMath::Inverse(curParentFromHead);
+     auto dHead = PoseMath::Multiply(PoseMath::Multiply(parentToHead, dLocal), curParentFromHead);
+     if (PoseMath::Normalize(dHead)) {
+      const auto fNew = PoseMath::Rotate(dHead, hf.forward);
+      const float pitchDeg = std::asin(std::clamp(AhegaoExpression::Dot(fNew, hf.up), -1.f, 1.f)) * AhegaoExpression::RadiansToDegrees;
+      const float inwardSign = (fb.role == SampleBoneRole::EyeLf) ? 1.f : -1.f;
+      const float inwardDeg = std::asin(std::clamp(inwardSign * AhegaoExpression::Dot(fNew, hf.right), -1.f, 1.f)) * AhegaoExpression::RadiansToDegrees;
+      if (std::isfinite(pitchDeg) && std::isfinite(inwardDeg) && std::abs(pitchDeg) < 40.f && std::abs(inwardDeg) < 40.f) {
+       eyePitchSum += pitchDeg;
+       eyeInwardSum += inwardDeg;
+       ++eyeGazeCnt;
+       gazeMin = std::min(gazeMin, pitchDeg); gazeMax = std::max(gazeMax, pitchDeg);
+      }
+     }
+    }
+    break;
+   }
+   case SampleBoneRole::BrowIn:
+    browInUp += upMm; ++browInCnt;
+    browMin = std::min(browMin, upMm); browMax = std::max(browMax, upMm);
+    break;
+   case SampleBoneRole::BrowMid:
+    browMidUp += upMm; ++browMidCnt;
+    browMin = std::min(browMin, upMm); browMax = std::max(browMax, upMm);
+    break;
+   case SampleBoneRole::BrowOut:
+    browOutUp += upMm; ++browOutCnt;
+    browMin = std::min(browMin, upMm); browMax = std::max(browMax, upMm);
+    break;
+   case SampleBoneRole::LipMup:
+    mUpSum += upMm; ++mUpCnt;
+    mFwdSum += fwdMm; ++mFwdCnt;
+    mouthMin = std::min(mouthMin, upMm); mouthMax = std::max(mouthMax, upMm);
+    break;
+   case SampleBoneRole::LipMdn:
+    mDnSum += upMm; ++mDnCnt;
+    mFwdSum += fwdMm; ++mFwdCnt;
+    mouthMin = std::min(mouthMin, upMm); mouthMax = std::max(mouthMax, upMm);
+    break;
+   case SampleBoneRole::LipCornerL:
+    cUpSum += upMm; cWideSum += -rightMm; ++cCnt;
+    mouthMin = std::min({mouthMin, upMm, -rightMm}); mouthMax = std::max({mouthMax, upMm, -rightMm});
+    break;
+   case SampleBoneRole::LipCornerR:
+    cUpSum += upMm; cWideSum += rightMm; ++cCnt;
+    mouthMin = std::min({mouthMin, upMm, rightMm}); mouthMax = std::max({mouthMax, upMm, rightMm});
+    break;
+   case SampleBoneRole::ToothDn:
+    teethSum += upMm; ++teethCnt;
+    mouthMin = std::min(mouthMin, upMm); mouthMax = std::max(mouthMax, upMm);
+    break;
+   case SampleBoneRole::Jaw: {
+    PoseMath::Quaternion curRot{};
+    if (Rotation(fb.tf, curRot)) {
+     auto dLocal = PoseMath::Multiply(curRot, PoseMath::Inverse(fb.baseRot));
+     auto parentToHead = PoseMath::Inverse(curParentFromHead);
+     auto dHead = PoseMath::Multiply(PoseMath::Multiply(parentToHead, dLocal), curParentFromHead);
+     if (PoseMath::Normalize(dHead)) {
+      if (dHead.w < 0.f) { dHead.x = -dHead.x; dHead.y = -dHead.y; dHead.z = -dHead.z; dHead.w = -dHead.w; }
+      const float sinHalf = AhegaoExpression::Dot({dHead.x, dHead.y, dHead.z}, jawOpenAxis);
+      const float signedDeg = 2.f * std::atan2(sinHalf, dHead.w) * AhegaoExpression::RadiansToDegrees;
+      if (std::isfinite(signedDeg) && std::abs(signedDeg) > 0.35f && std::abs(signedDeg) < 35.f) {
+       jawDeg = std::clamp(signedDeg, -2.5f, 6.0f);
+       jawMin = std::min(jawMin, jawDeg); jawMax = std::max(jawMax, jawDeg);
+      }
+     }
+    }
+    break;
+   }
+   default:
+    break;
+   }
+  }
+
+  if (lidDropCnt > 0) {
+   const float v = std::clamp((lidDropSum / lidDropCnt) / closeDenomMm, 0.f, 1.f);
+   trEyeClose[idx] = v > 0.03f ? v : 0.f;
+   peakClose = std::max(peakClose, trEyeClose[idx]);
+  }
+  if (lowLidCnt > 0) {
+   const float v = std::clamp((lowLidUpSum / lowLidCnt) / 3.5f, 0.f, 1.f);
+   trEyeSmile[idx] = v > 0.03f ? v : 0.f;
+  }
+  if (eyeGazeCnt > 0) {
+   const float avgPitch = eyePitchSum / eyeGazeCnt;
+   const float avgInward = eyeInwardSum / eyeGazeCnt;
+   if (avgPitch > 0.6f) trGazeUp[idx] = std::clamp(avgPitch / AhegaoExpression::EyeRollUpDegrees, 0.f, 1.0f);
+   else if (avgPitch < -0.6f) trGazeDown[idx] = std::clamp(-avgPitch / AhegaoExpression::EyeDazedDownDegrees, 0.f, 1.0f);
+   if (avgInward > 0.6f) trGazeCross[idx] = std::clamp(avgInward / AhegaoExpression::EyeCrossInwardDegrees, 0.f, 1.0f);
+  }
+  if (browMidCnt > 0) {
+   const float midMm = browMidUp / browMidCnt;
+   if (midMm > 0.25f) trBrowUp[idx] = std::clamp(midMm / 5.0f, 0.f, 1.f);
+   else if (midMm < -0.25f) trBrowDown[idx] = std::clamp(-midMm / 5.0f, 0.f, 1.f);
+  }
+  if (browInCnt > 0 && browOutCnt > 0) {
+   const float tilt = (browInUp / browInCnt) - (browOutUp / browOutCnt);
+   if (tilt > 0.5f) trBrowSad[idx] = std::clamp(tilt / 8.0f, 0.f, 1.f);
+   else if (tilt < -0.5f) trBrowAngry[idx] = std::clamp(-tilt / 6.0f, 0.f, 1.f);
+  }
+  if (mUpCnt > 0) trMouthUp[idx] = std::clamp(mUpSum / mUpCnt, -6.f, 8.f);
+  float mDnClamped = 0.f;
+  if (mDnCnt > 0) {
+   mDnClamped = std::clamp(mDnSum / mDnCnt, -12.f, 6.f);
+   trMouthDn[idx] = mDnClamped;
+   if (std::abs(mDnClamped) > std::abs(peakMDn)) peakMDn = mDnClamped;
+  }
+  if (cCnt > 0) {
+   trCornerUp[idx] = std::clamp(cUpSum / cCnt, -8.f, 8.f);
+   trCornerWide[idx] = std::clamp(cWideSum / cCnt, -8.f, 8.f);
+   if (std::abs(trCornerUp[idx]) > std::abs(peakCUp)) peakCUp = trCornerUp[idx];
+  }
+  if (mFwdCnt > 0) trMouthFwd[idx] = std::clamp(mFwdSum / mFwdCnt, -5.f, 5.f);
+  if (teethCnt > 0) {
+   // Keep lower teeth strictly bounded behind/above the lower lip contour so they never poke through the chin on non-SMC rigs.
+   const float rawTeeth = teethSum / teethCnt;
+   const float minSafeTeeth = std::max(-6.5f, std::min(0.f, mDnClamped) * 0.80f - 0.5f);
+   trTeethUp[idx] = std::clamp(rawTeeth, minSafeTeeth, 1.5f);
+   if (std::abs(trTeethUp[idx]) > std::abs(peakTeeth)) peakTeeth = trTeethUp[idx];
+  }
+  trJawDeg[idx] = jawDeg;
+  if (std::abs(jawDeg) > std::abs(peakJaw)) peakJaw = jawDeg;
+ }
+
+ // Immediately restore ALL saved transforms so the game body/face never visibly twitches!
+ restoreAllSaved();
+
+ const float lidRange = lidMax - lidMin;
+ const float browRange = browMax - browMin;
+ const float mouthRange = mouthMax - mouthMin;
+ const float gazeRange = gazeMax - gazeMin;
+ const float jawRange = jawMax - jawMin;
+ const bool hasFaceMotion = (lidRange > 0.7f || browRange > 0.7f || mouthRange > 0.7f || gazeRange > 2.5f || jawRange > 1.0f);
+ if (!hasFaceMotion) {
+  clip.loadFailed = true;
+  return false;
+ }
+
+ clip.boneTracks.clear();
+ for (auto& fb : faceBones) {
+  if (!fb.hasBase || !fb.isFacialTrack) continue;
+  fb.track.hasPos = fb.maxPosDev > 0.00008f;
+  fb.track.hasRot = fb.maxRotSin > 0.002f;
+  fb.track.hasScale = fb.maxScaleDev > 0.01f;
+  if (fb.track.hasPos || fb.track.hasRot || fb.track.hasScale) {
+   clip.boneTracks.push_back(std::move(fb.track));
+  }
+ }
+
+ clip.curves.clear();
+ auto pushTrack = [&](const char* name, std::vector<float>& vals, float minPeak) {
+  float peak = 0.f;
+  for (float v : vals) peak = std::max(peak, std::abs(v));
+  if (peak > minPeak) clip.curves.push_back({name, std::move(vals)});
+ };
+ pushTrack("__clip_eye_close", trEyeClose, 0.04f);
+ pushTrack("__clip_eye_smile", trEyeSmile, 0.04f);
+ pushTrack("__clip_gaze_up", trGazeUp, 0.08f);
+ pushTrack("__clip_gaze_down", trGazeDown, 0.08f);
+ pushTrack("__clip_gaze_cross", trGazeCross, 0.08f);
+ pushTrack("__clip_brow_up", trBrowUp, 0.04f);
+ pushTrack("__clip_brow_down", trBrowDown, 0.04f);
+ pushTrack("__clip_brow_angry", trBrowAngry, 0.04f);
+ pushTrack("__clip_brow_sad", trBrowSad, 0.04f);
+ pushTrack("__clip_mouth_upper_up_mm", trMouthUp, 0.25f);
+ pushTrack("__clip_mouth_lower_up_mm", trMouthDn, 0.25f);
+ pushTrack("__clip_mouth_corner_up_mm", trCornerUp, 0.25f);
+ pushTrack("__clip_mouth_corner_wide_mm", trCornerWide, 0.25f);
+ pushTrack("__clip_mouth_fwd_mm", trMouthFwd, 0.25f);
+ pushTrack("__clip_mouth_teeth_up_mm", trTeethUp, 0.25f);
+ pushTrack("__clip_mouth_jaw_deg", trJawDeg, 0.40f);
+
+ if (clip.curves.empty() && clip.boneTracks.empty()) {
+  clip.loadFailed = true;
+  return false;
+ }
+ clip.duration = dur;
+ clip.loaded = true;
+ clip.displayName = NativeFacialAnim::FormatClipDisplayName(clip.name, clip.characterId, NativeFacialAnim::ClipKind::UnityClip, clip.duration);
+ Log("NativeFacial sampled UnityClip: " + clip.name + " dur=" + std::to_string(dur) +
+     " lidGap=" + std::to_string(lidGapMm) + "mm range=(lid=" + std::to_string(lidRange) +
+     ",brow=" + std::to_string(browRange) + ",mouth=" + std::to_string(mouthRange) +
+     ",gaze=" + std::to_string(gazeRange) + "deg) peak=(close=" + std::to_string(peakClose) +
+     ",mDn=" + std::to_string(peakMDn) + ",cUp=" + std::to_string(peakCUp) +
+     ",teeth=" + std::to_string(peakTeeth) + ",jaw=" + std::to_string(peakJaw) +
+     "deg) curves=" + std::to_string(clip.curves.size()) +
+     " boneTracks=" + std::to_string(clip.boneTracks.size()));
+ return true;
+}
+
 bool NfLoadClipCurves(NativeFacialAnim::ClipEntry& clip) {
- if (clip.loaded) return !clip.curves.empty();
+ if (clip.loaded) return !clip.curves.empty() || !clip.boneTracks.empty();
  if (clip.loadFailed) return false;
+ if (clip.kind == NativeFacialAnim::ClipKind::UnityClip) {
+  return NfSampleUnityClipFacial(clip);
+ }
  if (!NfResolveContracts() || !ResolveSpawnContracts()) {
   clip.loadFailed = true;
   return false;
@@ -1942,6 +2740,8 @@ bool NfLoadClipCurves(NativeFacialAnim::ClipEntry& clip) {
  tryLoaderByHash(clip.pathHash);
  tryLoaderByPath(clip.assetPath);
  tryLoaderByPath(clip.jsonPath);
+ if (!loadedObj && !clip.assetPath.empty()) tryLoaderByPath(NativeFacialAnim::ToLowerAscii(clip.assetPath));
+ if (!loadedObj && !clip.jsonPath.empty()) tryLoaderByPath(NativeFacialAnim::ToLowerAscii(clip.jsonPath));
 
  // Strategy D: Unity ScriptableObject fallback via I18NAssetLoader.Load(hash, type, category)
  if (!loadedObj && !clip.assetPath.empty() && runtime->string_new) {
@@ -2119,6 +2919,11 @@ void RebuildNativeFacialCharacterOrder() {
  for (const auto& c : nativeFacial.clips) present.insert(c.characterId);
 
  nativeFacial.characterOrder.clear();
+ const bool hasShared = present.contains("__shared__");
+ if (hasShared) {
+  nativeFacial.characterOrder.push_back("__shared__");
+  present.erase("__shared__");
+ }
  for (const auto& [charKey, label] : CharacterNames::All()) {
   (void)label;
   if (present.contains(charKey)) {
@@ -2126,15 +2931,25 @@ void RebuildNativeFacialCharacterOrder() {
    present.erase(charKey);
   }
  }
- const bool hasShared = present.contains("__shared__");
- present.erase("__shared__");
  for (const auto& extra : present) nativeFacial.characterOrder.push_back(extra);
- if (hasShared) nativeFacial.characterOrder.push_back("__shared__");
 
- // Sort clips within catalog by characterId then displayName for deterministic dropdown order.
- std::stable_sort(nativeFacial.clips.begin(), nativeFacial.clips.end(), [](const auto& a, const auto& b) {
+ // Under __shared__ put Emotion first; under specific characters put UnityClip (idle/react) & Animation first!
+ auto kindRank = [](const std::string& cid, NativeFacialAnim::ClipKind k) {
+  if (cid == "__shared__") {
+   if (k == NativeFacialAnim::ClipKind::Emotion) return 0;
+   if (k == NativeFacialAnim::ClipKind::Animation) return 1;
+   if (k == NativeFacialAnim::ClipKind::UnityClip) return 2;
+   return 3;
+  }
+  if (k == NativeFacialAnim::ClipKind::UnityClip) return 0;
+  if (k == NativeFacialAnim::ClipKind::Animation) return 1;
+  if (k == NativeFacialAnim::ClipKind::Emotion) return 2;
+  return 3;
+ };
+ std::stable_sort(nativeFacial.clips.begin(), nativeFacial.clips.end(), [&](const auto& a, const auto& b) {
   if (a.characterId != b.characterId) return a.characterId < b.characterId;
-  if (a.kind != b.kind) return static_cast<int>(a.kind) < static_cast<int>(b.kind);
+  const int ra = kindRank(a.characterId, a.kind), rb = kindRank(b.characterId, b.kind);
+  if (ra != rb) return ra < rb;
   return a.displayName < b.displayName;
  });
  nativeFacial.clipIndexById.clear();
@@ -2177,9 +2992,10 @@ void NfSaveLocalCache() {
  if (path.empty() || nativeFacial.clips.empty()) return;
  try {
   Presets::Json root = Presets::Json::object();
-  root["version"] = 1;
+  root["version"] = 3;
   auto arr = Presets::Json::array();
   for (const auto& c : nativeFacial.clips) {
+   if (c.kind == NativeFacialAnim::ClipKind::UnityClip) continue;
    arr.push_back({
     {"id", c.id},
     {"name", c.name},
@@ -2211,7 +3027,7 @@ bool NfLoadLocalCache() {
   std::ifstream ifs(path, std::ios::binary);
   if (!ifs) return false;
   Presets::Json root = Presets::Json::parse(ifs);
-  if (!root.is_object() || !root.contains("clips") || !root["clips"].is_array()) return false;
+  if (!root.is_object() || root.value("version", 0) < 3 || !root.contains("clips") || !root["clips"].is_array()) return false;
   nativeFacial.clips.clear();
   nativeFacial.clipIndexById.clear();
   nativeFacial.characterOrder.clear();
@@ -2279,6 +3095,58 @@ void NfFinalizeScan() {
      " probe=" + std::to_string(probeHits) + ") [" + perCharSummary + "]");
 }
 
+void NfFilterMissingTagClips(int& outRemoved) {
+ outRemoved = 0;
+ if (!nativeFacial.mtdRmCheckExistsJson || nativeFacial.clips.empty()) return;
+
+ const std::string probeA = "SkeletalMorph/SkeletalMorphAnim/Emotion/data_facialmorph_emotion_normal01";
+ const std::string probeB = "SkeletalMorph/SkeletalMorphAnim/MorphAnimation/data_facialmorph_anim_pelica_anim_battle_blown_start";
+ auto checkMode = [&](int mode, const std::string& rawJsonPath) -> bool {
+  if (rawJsonPath.empty()) return false;
+  std::string tail = rawJsonPath;
+  if (tail.size() > 10 && NativeFacialAnim::ToLowerAscii(tail.substr(0, 10)) == "data/json/") tail = tail.substr(10);
+  if (tail.size() > 5 && NativeFacialAnim::ToLowerAscii(tail.substr(tail.size() - 5)) == ".json") tail.resize(tail.size() - 5);
+  std::string q;
+  if (mode == 1) q = "Data/Json/" + tail + ".json";
+  else if (mode == 2) q = tail + ".json";
+  else if (mode == 3) q = tail;
+  else if (mode == 4) q = "Data/Json/" + tail;
+  else if (mode == 5) q = NativeFacialAnim::ToLowerAscii("Data/Json/" + tail + ".json");
+  else if (mode == 6) q = NativeFacialAnim::ToLowerAscii(tail + ".json");
+  else return false;
+  return NfCheckJsonExists(q);
+ };
+
+ int activeMode = 0;
+ for (int m = 1; m <= 6; ++m) {
+  if (checkMode(m, probeA) || checkMode(m, probeB)) {
+   activeMode = m;
+   break;
+  }
+ }
+ Log("NativeFacial filter CheckExistsJson mode=" + std::to_string(activeMode));
+ if (activeMode == 0) return;
+
+ std::vector<NativeFacialAnim::ClipEntry> kept;
+ kept.reserve(nativeFacial.clips.size());
+ for (auto& c : nativeFacial.clips) {
+  if (c.loaded || c.jsonPath.empty() || checkMode(activeMode, c.jsonPath)) {
+   kept.push_back(std::move(c));
+  } else {
+   ++outRemoved;
+  }
+ }
+ if (!kept.empty()) {
+  nativeFacial.clips = std::move(kept);
+  nativeFacial.clipIndexById.clear();
+  for (size_t i = 0; i < nativeFacial.clips.size(); ++i) {
+   nativeFacial.clipIndexById[nativeFacial.clips[i].id] = i;
+  }
+ } else {
+  outRemoved = 0;
+ }
+}
+
 void RunNativeFacialScan() {
  nativeFacial.scanPending = false;
  nativeFacial.autoScanned = true;
@@ -2295,13 +3163,18 @@ void RunNativeFacialScan() {
  nativeFacial.clips.clear();
  nativeFacial.clipIndexById.clear();
  nativeFacial.characterOrder.clear();
+ nativeFacial.validatedCharacters.clear();
+ nativeFacial.clipPins.reset();
+ nativeFacial.clipObjById.clear();
  nativeFacial.playing = false;
  nativeFacial.time = 0.f;
 
- int tagHits = 0, behHits = 0, loadedHits = 0, probeHits = 0;
+ int tagHits = 0, filteredOut = 0, behHits = 0, loadedHits = 0, animClipHits = 0, probeHits = 0;
  NfScanGameplayTagRegistry(tagHits);
+ NfFilterMissingTagClips(filteredOut);
  NfScanCharacterEmotionBehaviours(behHits);
  NfScanLoadedObjects(loadedHits);
+ NfScanAnimatorClips(animClipHits);
  if (nativeFacial.clips.empty()) {
   NfProbeStandardJsonPaths(probeHits);
  }
@@ -2313,7 +3186,7 @@ void RunNativeFacialScan() {
  } else {
   NfSaveLocalCache();
   nativeFacial.status = "已掃描 " + std::to_string(nativeFacial.characterOrder.size()) + " 組角色共 " +
-   std::to_string(nativeFacial.clips.size()) + " 個表情動畫";
+   std::to_string(nativeFacial.clips.size()) + " 個表情（含 " + std::to_string(animClipHits) + " 個角色動作）";
   if (!nativeFacial.selectedClipId.empty()) {
    nativeFacial.loadPending = true;
   }
@@ -2329,8 +3202,10 @@ void RunNativeFacialScan() {
  Log("NativeFacial scan complete: groups=" + std::to_string(nativeFacial.characterOrder.size()) +
      " clips=" + std::to_string(nativeFacial.clips.size()) +
      " (tags=" + std::to_string(tagHits) +
+     " filtered=" + std::to_string(filteredOut) +
      " beh=" + std::to_string(behHits) +
      " loaded=" + std::to_string(loadedHits) +
+     " animClips=" + std::to_string(animClipHits) +
      " probe=" + std::to_string(probeHits) + ") [" + perCharSummary + "]");
 }
 
@@ -2338,7 +3213,7 @@ void ReflectNativeFacialToStudio() {
  auto* clip = nativeFacial.SelectedClip();
  if (!clip) return;
  if (!clip->loaded && !NfLoadClipCurves(*clip)) {
-  nativeFacial.status = "載入失敗：" + clip->displayName;
+  nativeFacial.status = "載入失敗（遊戲中無對應檔案）：" + clip->displayName;
   return;
  }
  NfRefreshSmcBoneHints();
@@ -2349,9 +3224,60 @@ void ReflectNativeFacialToStudio() {
   nativeFacial.cachedBoneHints.empty() ? nullptr : &nativeFacial.cachedBoneHints);
  targetSlot = eval.slot;
  ahegao.studio.previewEnabled = true;
+ if (clip->kind == NativeFacialAnim::ClipKind::UnityClip && !clip->boneTracks.empty()) {
+  if (ahegao.directClipId != clip->id || ahegao.directBoneTracks.size() != clip->boneTracks.size()) {
+   ahegao.directClipId = clip->id;
+   ahegao.directBoneTracks = clip->boneTracks;
+  }
+  ahegao.directDuration = clip->duration;
+  ahegao.directTime = nativeFacial.time;
+  ahegao.directBoneActive = true;
+ } else {
+  ahegao.directBoneActive = false;
+ }
  SyncExpressionIdleStatus();
- nativeFacial.status = "已反映至工作台槽位 " + std::string(AhegaoExpression::StudioSlotLabelUtf8(slotIdx)) +
-  " · 曲線 " + std::to_string(eval.mappedControls) + "/" + std::to_string(clip->curves.size());
+ const bool isAnimatedKind = (clip->kind == NativeFacialAnim::ClipKind::Animation || clip->kind == NativeFacialAnim::ClipKind::UnityClip);
+ const bool isStatic = !isAnimatedKind || (clip->duration <= 0.01f);
+ if (ahegao.directBoneActive) {
+  nativeFacial.status = "原汁骨架重播（" + std::to_string(clip->boneTracks.size()) + " 臉部骨架）· 同步槽位 " +
+   std::string(AhegaoExpression::StudioSlotLabelUtf8(slotIdx));
+ } else {
+  nativeFacial.status = std::string(isStatic ? "靜態表情已套用至槽位 " : "已反映至工作台槽位 ") +
+   std::string(AhegaoExpression::StudioSlotLabelUtf8(slotIdx)) +
+   " · 控制 " + std::to_string(eval.mappedControls) + "/" + std::to_string(clip->curves.size()) +
+   (isStatic ? "（靜態姿勢無時間軸）" : "");
+ }
+}
+
+void NfValidateCharacterClips(const std::string& charId) {
+ if (charId.empty() || nativeFacial.validatedCharacters.contains(charId)) return;
+ if (!hook || !runtime || !NfResolveContracts()) return;
+ nativeFacial.validatedCharacters.insert(charId);
+
+ int keptCount = 0, removedCount = 0;
+ std::vector<NativeFacialAnim::ClipEntry> kept;
+ kept.reserve(nativeFacial.clips.size());
+ for (auto& c : nativeFacial.clips) {
+  if (c.characterId != charId) {
+   kept.push_back(std::move(c));
+   continue;
+  }
+  if (!c.loaded && !c.loadFailed) {
+   NfLoadClipCurves(c);
+  }
+  if (c.loaded && (!c.curves.empty() || !c.boneTracks.empty())) {
+   kept.push_back(std::move(c));
+   ++keptCount;
+  } else {
+   ++removedCount;
+  }
+ }
+ if (removedCount > 0 || keptCount > 0) {
+  nativeFacial.clips = std::move(kept);
+  RebuildNativeFacialCharacterOrder();
+  NfSaveLocalCache();
+  Log("NativeFacial validated " + charId + ": valid=" + std::to_string(keptCount) + " removed=" + std::to_string(removedCount));
+ }
 }
 
 void PumpNativeFacialAnim(float dt) {
@@ -2369,6 +3295,9 @@ void PumpNativeFacialAnim(float dt) {
  }
  if (nativeFacial.loadPending) {
   nativeFacial.loadPending = false;
+  if (!nativeFacial.selectedCharacter.empty()) {
+   NfValidateCharacterClips(nativeFacial.selectedCharacter);
+  }
   if (auto* clip = nativeFacial.SelectedClip()) {
    if (!clip->loaded) NfLoadClipCurves(*clip);
    if (clip->loaded && nativeFacial.autoReflect) {

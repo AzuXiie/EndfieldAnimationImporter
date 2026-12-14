@@ -251,8 +251,8 @@ inline MouthStageParams SynthesizeFallbackMouth(const NativeMorphWeights& rawVow
  out.archNarrow = std::clamp(out.archNarrow + micro.archNarrow, -MouthLimits::Arch, MouthLimits::Arch);
  out.teethUpMm += micro.teethUpMm;
  out.teethFwdMm += micro.teethFwdMm;
- out.chinUpMm += micro.chinUpMm - 0.35f * std::min(0.f, micro.lowerCenterUpMm);
- out.chinFwdMm += micro.chinFwdMm;
+ out.chinUpMm += micro.chinUpMm + 0.35f * std::min(0.f, micro.lowerCenterUpMm);
+ out.chinFwdMm += micro.chinFwdMm + 0.14f * std::min(0.f, micro.lowerCenterUpMm);
  out.jawDeg += micro.jawDeg;
  out.breathAmp = micro.breathAmp;
  return out;
@@ -468,7 +468,10 @@ inline PresetStageSpec BuildSpecFromStudioSlot(const StudioSlot& slot, int slotI
  spec.microMouth.lowerMidPinchMm = slot.lowerMidPinchMm;
  spec.microMouth.archNarrow = slot.archNarrow;
  spec.microMouth.teethUpMm = slot.teethUpMm;
- spec.microMouth.teethFwdMm = slot.lipsFwdMm * 0.3f;
+ spec.microMouth.teethFwdMm = slot.lipsFwdMm * 0.3f + 0.34f * std::min(0.f, slot.teethUpMm);
+ if (slot.teethUpMm < -0.5f && spec.microMouth.teethFwdMm > 0.f) {
+  spec.microMouth.teethFwdMm = 0.f;
+ }
  spec.microMouth.chinUpMm = 0.f;
  spec.microMouth.chinFwdMm = 0.f;
  spec.microMouth.jawDeg = slot.jawDeg;

@@ -160,7 +160,7 @@ void SetGroupEnabled(bool enabled){
 void SpawnGroupPair(int index){
  Presets::Entry entry;
  if(!ResolvePreset(index,entry))return;
- if(!Presets::Administrator(entry.controlled)||!SpawnableCharacter(entry.target)||!ResolveSpawnContracts()){
+ if(!Presets::ValidCharacter(entry.controlled)||!SpawnableCharacter(entry.target)||!ResolveSpawnContracts()){
   panelStatus="角色生成接口或所選角色不可用";return;
  }
  // Use the selected partner even when this pair has no saved variant for that character.

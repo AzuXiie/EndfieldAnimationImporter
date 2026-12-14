@@ -230,10 +230,14 @@ Add(T(L"更新全部骨架（實際節點）"),Action::BoneScan);if(Group("fullS
    std::wstring nfClipLabel=snapshot.nativeFacialClipName.empty()?std::wstring(T(L"無可用表情動畫")):Wide(snapshot.nativeFacialClipName);
    Add(std::wstring(T(L"個人表情選單："))+nfClipLabel+L" ▼",Action::NativeFacialClip);
    rows.back().disabled=snapshot.nativeFacialClips.empty();
-   Pair(snapshot.nativeFacialPlaying?T(L"暫停表情動畫"):T(L"播放表情動畫"),Action::NativeFacialPlayToggle,T(L"套用目前影格至工作台"),Action::NativeFacialApply);
-   rows.back().leftDisabled=snapshot.nativeFacialClipId.empty()||snapshot.nativeFacialDuration<=0.01f;
-   rows.back().rightDisabled=snapshot.nativeFacialClipId.empty();
-   {
+   const bool nfHasClip=!snapshot.nativeFacialClipId.empty();
+   const bool nfHasTimeline=nfHasClip&&snapshot.nativeFacialDuration>0.01f;
+   if(nfHasClip&&!nfHasTimeline){
+    Add(T(L"套用目前影格至工作台"),Action::NativeFacialApply);
+   }else{
+    Pair(snapshot.nativeFacialPlaying?T(L"暫停表情動畫"):T(L"播放表情動畫"),Action::NativeFacialPlayToggle,T(L"套用目前影格至工作台"),Action::NativeFacialApply);
+    rows.back().leftDisabled=!nfHasTimeline;
+    rows.back().rightDisabled=!nfHasClip;
     Row nfSeek;
     nfSeek.slider=true;
     nfSeek.action=Action::NativeFacialSeek;
@@ -242,7 +246,7 @@ Add(T(L"更新全部骨架（實際節點）"),Action::BoneScan);if(Group("fullS
     nfSeek.high=std::max(0.1f,snapshot.nativeFacialDuration);
     nfSeek.step=1.f/30.f;
     nfSeek.value=std::clamp(snapshot.nativeFacialTime,0.f,nfSeek.high);
-    nfSeek.disabled=snapshot.nativeFacialClipId.empty()||snapshot.nativeFacialDuration<=0.01f;
+    nfSeek.disabled=!nfHasTimeline;
     rows.push_back(nfSeek);
    }
    Notice(EaiLanguage::Translate(Wide(snapshot.nativeFacialStatus)));
@@ -458,8 +462,8 @@ int ActorColumn(int x){return std::clamp((x-8)*3/std::max(1,width-16),0,2);}
 void PaintActorBar(HDC dc,int y,int hoverColumn){
  const std::wstring labels[]{
   snapshot.connected?T(L"更新隊伍角色"):T(L"連接遊戲入口"),
-  snapshot.controlled=="chr_0002_endminm"?T(L"主控：男性管理員"):
-   snapshot.controlled=="chr_0003_endminf"?T(L"主控：女性管理員"):T(L"主控：請控制管理員"),
+  snapshot.controlled.empty()?T(L"主控：等待遊戲辨識"):
+   (T(L"主控：")+EaiLanguage::Translate(Wide(CharacterNames::Name(snapshot.controlled)))),
   T(L"互動角色：")+EaiLanguage::Translate(Wide(CharacterNames::Name(snapshot.draftTarget)))+L" ▼"
  };
  for(int column=0;column<3;++column){

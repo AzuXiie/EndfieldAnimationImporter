@@ -124,6 +124,14 @@ uint32_t EfmiResourceByteWidth(const EfmiBridge::Mod& mod, const std::string& re
 }
 
 void ActivatePenisOnlyMode(void* currentModelGo) {
+ const std::string curId = Living(currentModelGo) ? Presets::Identity(ObjectName(currentModelGo)) : lastControlled;
+ if (!Presets::MaleAdministrator(curId)) {
+  EaiLiquidD3D::ClearDrawSkipRules();
+  RestorePenisOnlyLiveMesh();
+  panelStatus = "僅男性管理員主控支援僅陰莖顯示";
+  Log("[ControlledVis] PenisOnly skipped: controlled is not male Endmin (" + curId + ")");
+  return;
+ }
  if (efmiScan.folder.empty()) EnsureAttachmentCatalog();
  const auto att = FindAttachmentMesh(efmiScan);
  if (!att.mesh || !att.mod) {

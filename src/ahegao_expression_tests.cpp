@@ -576,6 +576,104 @@ int main(int argc, char** argv) {
   CHECK(std::abs(mid.slot.cornerWideMm - 2.6f) < 1e-3f);
   CHECK(std::abs(mid.slot.blush - 0.4f) < 1e-3f);
   CHECK(mid.slot.blushChannel == 3 && std::abs(mid.slot.blushCap - 0.85f) < 1e-3f);
+  CHECK(NativeFacialAnim::IdentifyCharacterFromText("data_facialmorph_emotion_purrchenaidlea.asset") == "chr_0005_chen");
+  CHECK(NativeFacialAnim::IdentifyCharacterFromText("data_facialmorph_emotion_chenanimattack01.asset") == "chr_0005_chen");
+  CHECK(NativeFacialAnim::IdentifyCharacterFromText("data_facialmorph_emotion_dapananimbattleattack01.asset") == "chr_0018_dapan");
+  CHECK(NativeFacialAnim::IdentifyCharacterFromText("data_facialmorph_emotion_thinkpelicathink01.asset") == "chr_0004_pelica");
+  CHECK(NativeFacialAnim::IdentifyCharacterFromText("data_facialmorph_emotion_smile01.asset") == "__shared__");
+
+  NativeFacialAnim::ClipEntry laughClip{};
+  laughClip.id = "laugha";
+  laughClip.kind = NativeFacialAnim::ClipKind::Emotion;
+  laughClip.loaded = true;
+  laughClip.curves = {
+   {"brow_laugh_a_L_ctrl", {1.0f}},
+   {"brow_laugh_a_R_ctrl", {1.0f}},
+   {"eye_laugh_a_L_ctrl", {1.0f}},
+   {"eye_laugh_a_R_ctrl", {1.0f}},
+   {"mouth_laugh_a_ctrl", {1.0f}}
+  };
+  const auto laughEval = NativeFacialAnim::EvaluateClipToStudioSlot(laughClip, 0.f, base, nullptr);
+  CHECK(laughEval.mappedControls == 5);
+  CHECK(laughEval.slot.eyeSmile > 0.9f && laughEval.slot.cornerUpMm > 3.0f && laughEval.slot.jawDeg > 3.0f);
+
+  // Audit coverage for Endfield emotion-suffixed vowels, phonemes, Japanese/Pinyin controls, and eye offsets/scales.
+  NativeFacialAnim::ClipEntry auditClip{};
+  auditClip.id = "audit_all";
+  auditClip.kind = NativeFacialAnim::ClipKind::Emotion;
+  auditClip.loaded = true;
+  auditClip.curves = {
+   {"mouth_a_happy_ctrl", {1.0f}}, {"mouth_i_angry_ctrl", {1.0f}}, {"mouth_u_sad_ctrl", {1.0f}},
+   {"mouth_e_normal_ctrl", {1.0f}}, {"mouth_o_surprised_ctrl", {1.0f}}, {"mouth_eeebs_ctrl", {1.0f}},
+   {"mouth_wuubs_ctrl", {1.0f}}, {"mouth_shchbs_ctrl", {1.0f}}, {"mouth_FVbs_ctrl", {1.0f}},
+   {"mouth_pbmbs_ctrl", {1.0f}}, {"mouth_komari_M_ctrl", {1.0f}}, {"mouth_tan_a_M_ctrl", {1.0f}},
+   {"mouth_tiredrun_a_ctrl", {1.0f}}, {"mouth_fightidle_a_ctrl", {1.0f}}, {"mouth_thinkclosemouths_a_ctrl", {1.0f}},
+   {"mouth_offset_u_M_ctrl", {1.0f}}, {"mouth_scale_u_M_ctrl", {1.0f}}, {"other_squint_M_ctrl", {1.0f}},
+   {"eye_jitome_a_L_ctrl", {1.0f}}, {"eye_deyi_a_L_ctrl", {1.0f}}, {"eye_kusyo_a_L_ctrl", {1.0f}},
+   {"eye_offset_u_L_ctrl", {1.0f}}, {"eye_offset_d_L_ctrl", {1.0f}}, {"eye_scale_d_L_ctrl", {1.0f}},
+   {"brow_komari_a_L_ctrl", {1.0f}}, {"brow_jitome_a_L_ctrl", {1.0f}}, {"brow_tiredidle_a_L_ctrl", {1.0f}}
+  };
+  const auto auditEval = NativeFacialAnim::EvaluateClipToStudioSlot(auditClip, 0.f, base, nullptr);
+  CHECK(auditEval.mappedControls == static_cast<int>(auditClip.curves.size()));
+
+  const auto unityLabel = NativeFacialAnim::FormatClipDisplayName("chr_0004_pelica_idle_sp_01", "chr_0004_pelica", NativeFacialAnim::ClipKind::UnityClip, 4.5f);
+  CHECK(unityLabel == "[動作] idle_sp_01 (4.5s)");
+  NativeFacialAnim::ClipEntry unityClip{};
+  unityClip.id = "uclip_pelica_sp1";
+  unityClip.kind = NativeFacialAnim::ClipKind::UnityClip;
+  unityClip.duration = 4.0f;
+  unityClip.loaded = true;
+  unityClip.curves = {
+   {"__clip_eye_close", {0.0f, 0.9f, 0.0f}},
+   {"__clip_brow_sad", {0.0f, 0.8f, 0.0f}},
+   {"__clip_mouth_corner_up_mm", {0.0f, -2.5f, 0.0f}},
+   {"__clip_mouth_jaw_deg", {0.0f, 3.0f, 0.0f}}
+  };
+  const auto unityMid = NativeFacialAnim::EvaluateClipToStudioSlot(unityClip, 2.0f, base, nullptr);
+  CHECK(unityMid.mappedControls == 4);
+  CHECK(std::abs(unityMid.slot.eyeClose - 0.9f) < 1e-3f && std::abs(unityMid.slot.browSad - 0.8f) < 1e-3f);
+  CHECK(std::abs(unityMid.slot.cornerUpMm + 2.5f) < 1e-3f && std::abs(unityMid.slot.jawDeg - 3.0f) < 1e-3f);
+
+  // Opening mouth via micro-sculpt must move chin DOWN & BACK and retract lower teeth BACK (never poke through chin).
+  StudioSlot openTeethSlot{};
+  openTeethSlot.modified = true;
+  openTeethSlot.lowerCenterUpMm = -6.0f;
+  openTeethSlot.teethUpMm = -4.5f;
+  openTeethSlot.lipsFwdMm = 2.0f;
+  const auto openSpec = BuildSpecFromStudioSlot(openTeethSlot, 0);
+  CHECK(openSpec.mouth.chinUpMm < -1.5f);
+  CHECK(openSpec.mouth.chinFwdMm < -0.5f);
+  CHECK(openSpec.mouth.teethFwdMm <= 0.f);
+
+  // Full per-bone facial filtering & canonical interpolation for 1:1 UnityClip replay.
+  CHECK(NativeFacialAnim::IsFacialBoneName("eyelf03joint"));
+  CHECK(NativeFacialAnim::IsFacialBoneName("eyelf03eyelashjoint"));
+  CHECK(NativeFacialAnim::IsFacialBoneName("browlinelf01joint"));
+  CHECK(NativeFacialAnim::IsFacialBoneName("facemdtoothdnjoint"));
+  CHECK(NativeFacialAnim::IsFacialBoneName("tearlfjoint"));
+  CHECK(!NativeFacialAnim::IsFacialBoneName("face_head"));
+  CHECK(!NativeFacialAnim::IsFacialBoneName("bip001_head"));
+  CHECK(!NativeFacialAnim::IsFacialBoneName("hair_f_01_jnt"));
+  CHECK(!NativeFacialAnim::IsFacialBoneName("horn_l_01_jnt"));
+  CHECK(!NativeFacialAnim::IsFacialBoneName("ear_l_01_jnt"));
+  CHECK(NativeFacialAnim::IsMouthFacialBoneName("lipmdnjoint"));
+  CHECK(NativeFacialAnim::IsMouthFacialBoneName("facemdtoothdnjoint"));
+  CHECK(!NativeFacialAnim::IsMouthFacialBoneName("eyelf03joint"));
+
+  NativeFacialAnim::BoneTrack bt{};
+  bt.boneNameLower = "facemdtoothdnjoint";
+  bt.isMouth = true;
+  bt.hasPos = bt.hasRot = bt.hasScale = true;
+  bt.samples = {
+   {{0.f, 0.f, 0.f}, {0.f, 0.f, 0.f, 1.f}, {1.f, 1.f, 1.f}},
+   {{0.f, -0.010f, -0.004f}, {0.f, 0.f, -0.1f, -0.9949874f}, {1.f, 0.22f, 1.f}}
+  };
+  PoseMath::Vector3 outDp{}, outSc{};
+  PoseMath::Quaternion outDq{};
+  bt.Sample(1.0f, 2.0f, outDp, outDq, outSc);
+  CHECK(std::abs(outDp.y + 0.005f) < 1e-4f && std::abs(outDp.z + 0.002f) < 1e-4f);
+  CHECK(std::abs(outSc.y - 0.61f) < 1e-3f);
+  CHECK(outDq.w > 0.99f && outDq.z > 0.04f); // Shortest-path flip handled cleanly
  }
 
  std::cout << "PASS: ahegao_expression_tests\n";

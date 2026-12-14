@@ -233,7 +233,7 @@ int main(){
  Targets();Message("select","{\"command\":\"select_target\",\"target_slot\":1}");Check(BeginPose(Mode::Handshake),"other discovered character identity uses verified compatible skeleton");StopPose("generic target cleanup",true);targetGo.name=savedName;
  Message("select","{\"command\":\"select_target\",\"target_slot\":99}");Check(replyResult==BE_Result_InvalidArgument,"unknown target slot rejected");selectedSlot=-1;selectedModel.clear();targetChoices.clear();hook=0;
  selectedIdentity.clear();Presets::Bank testBank;testBank.enabled=true;testBank.slots[0].enabled=true;testBank.slots[0].name="handshake";testBank.slots[0].grip.values[0]=1.5f;testBank.slots[1]=testBank.slots[0];testBank.slots[1].animation="mutual";
- Presets::Bank decoded;Check(decoded.Read(testBank.Encode())&&decoded.slots[0].grip.values[0]==1.5f,"preset bank roundtrip includes roles, action and calibration");auto validBank=decoded.Encode();auto bad=validBank;bad["slots"][0]["animation"]="unknown_clip";Check(!decoded.Read(bad)&&decoded.Encode()==validBank,"invalid animation import leaves previous bank intact");bad=validBank;bad["slots"][1]["controlled"]="chr_other";Check(!decoded.Read(bad),"unsupported controlled identity rejected");bad=validBank;bad["slots"].erase(0);Check(!decoded.Read(bad),"partial bank rejected atomically");
+ Presets::Bank decoded;Check(decoded.Read(testBank.Encode())&&decoded.slots[0].grip.values[0]==1.5f,"preset bank roundtrip includes roles, action and calibration");auto validBank=decoded.Encode();auto bad=validBank;bad["slots"][0]["animation"]="unknown_clip";Check(!decoded.Read(bad)&&decoded.Encode()==validBank,"invalid animation import leaves previous bank intact");bad=validBank;bad["slots"][1]["controlled"]="invalid_role";Check(!decoded.Read(bad),"unsupported controlled identity rejected");bad=validBank;bad["slots"].erase(0);Check(!decoded.Read(bad),"partial bank rejected atomically");
  auto legacy=validBank;legacy["schema"]=1;legacy["slots"].erase(8);for(auto& slot:legacy["slots"]){slot["controlled"]="chr_0004_pelica";slot["target"]="chr_0003_endminf";}Presets::Bank migrated;Check(migrated.Read(legacy)&&!migrated.enabled&&migrated.slots.size()==9&&migrated.slots[0].controlled=="chr_0003_endminf"&&migrated.slots[0].target=="chr_0004_pelica"&&migrated.slots[0].grip.values[21]==1.5f,"legacy eight-slot migration reverses actor calibration and disables changed shortcuts");
  presetBank=testBank;presetKeys.fill(false);std::array<bool,9> keys{};keys[0]=true;PumpPresetKeys(keys,false);Check(!pose.pins,"background shortcut cannot start pose");PumpPresetKeys(keys,true);Check(!pose.pins,"held key on focus return does not activate");keys.fill(false);PumpPresetKeys(keys,true);keys[0]=true;PumpPresetKeys(keys,true);Check(pose.pins&&pose.mode==Mode::Handshake&&activePreset==0&&gripCurrent.values[0]==1.5f,"Numpad1 rising edge applies full preset and starts handshake");PumpPresetKeys(keys,true);Check(bool(pose.pins),"held hotkey does not toggle repeatedly");keys[1]=true;PumpPresetKeys(keys,true);Check(pose.pins&&pose.mode==Mode::Mutual&&activePreset==1&&owners.size()==2,"other shortcut restores old animation and starts next preset");pose.started=GetTickCount64()-200000;PumpPose();Check(pose.pins&&activePreset==1,"switched preset ignores focus loss and timeout");keys.fill(false);PumpPresetKeys(keys,true);keys[1]=true;PumpPresetKeys(keys,true);Check(!pose.pins&&owners.empty()&&pins==0,"same shortcut toggles off and releases resources");
  presetBank.slots[8]=testBank.slots[0];keys.fill(false);PumpPresetKeys(keys,true);keys[8]=true;PumpPresetKeys(keys,true);Check(pose.pins&&activePreset==8,"ninth numpad slot starts");keys.fill(false);PumpPresetKeys(keys,true);keys[8]=true;PumpPresetKeys(keys,true);Check(!pose.pins&&owners.empty(),"ninth numpad slot toggles off");
@@ -252,7 +252,7 @@ int main(){
  auto missing=animationData;missing["id"]="missing_bone";missing["actors"][0]["tracks"][0]["bone"]="Bip001_Missing";Check(ImportAnimation(missing),"structurally valid unknown-bone clip can enter library");presetBank.slots[0].animation="clip:missing_bone";Check(PreparePreset(0)&&!BeginPose(Mode::Custom)&&pins==0&&owners.empty(),"runtime missing bone rejects without leaked leases");
  std::ifstream diagnosticFile(std::filesystem::path(INTERACTION_EXAMPLE_PATH).parent_path()/"arm_raise_diagnostic.interaction-animation.json");auto diagnosticData=Presets::Json::parse(diagnosticFile);Check(ImportAnimation(diagnosticData),"visible ten-second diagnostic imports");presetBank.slots[0].animation="clip:arm_raise_diagnostic";Check(PreparePreset(0)&&BeginPose(Mode::Custom)&&pose.customBones.size()>=4,"visible diagnostic binds upper arms and forearms");for(int i=0;i<160&&pose.pins;++i)ApplyPose();Check(pose.pins&&!PoseMath::SameRotation(upper.rotation,{})&&!PoseMath::SameRotation(otherUpper.rotation,{}),"both upper arms visibly rotate during diagnostic hold");for(int i=0;i<650&&pose.pins;++i)ApplyPose();Check(!pose.pins&&pins==0&&owners.empty()&&PoseMath::SameRotation(upper.rotation,{})&&PoseMath::SameRotation(otherUpper.rotation,{}),"long diagnostic completes and restores both upper arms");
 
- Workflow::State staged;staged.draft.animation="clip:arm_raise_diagnostic";staged.draft.grip.values[0]=2.5f;Presets::Bank stagedBank;Check(stagedBank.enabled&&!stagedBank.slots[0].enabled&&!staged.Apply(stagedBank,0),"hotkeys default enabled but empty slots cannot import unprepared settings");Check(staged.Prepare()&&staged.Apply(stagedBank,3),"prepared settings transfer to selected slot");auto exported=Workflow::Export(staged.prepared);Presets::Entry roundtrip;Check(Workflow::Import(exported,roundtrip)&&roundtrip.target==staged.draft.target&&roundtrip.animation==staged.draft.animation&&roundtrip.grip.values[0]==2.5f,"single calibration JSON roundtrips both roles animation and parameters");staged.Invalidate();Check(!staged.Apply(stagedBank,4),"modified calibration must be prepared again");auto invalidSetting=exported;invalidSetting["setting"]["controlled"]="chr_other";Check(!Workflow::Import(invalidSetting,roundtrip),"invalid controlled identity rejected on single-setting import");
+ Workflow::State staged;staged.draft.animation="clip:arm_raise_diagnostic";staged.draft.grip.values[0]=2.5f;Presets::Bank stagedBank;Check(stagedBank.enabled&&!stagedBank.slots[0].enabled&&!staged.Apply(stagedBank,0),"hotkeys default enabled but empty slots cannot import unprepared settings");Check(staged.Prepare()&&staged.Apply(stagedBank,3),"prepared settings transfer to selected slot");auto exported=Workflow::Export(staged.prepared);Presets::Entry roundtrip;Check(Workflow::Import(exported,roundtrip)&&roundtrip.target==staged.draft.target&&roundtrip.animation==staged.draft.animation&&roundtrip.grip.values[0]==2.5f,"single calibration JSON roundtrips both roles animation and parameters");staged.Invalidate();Check(!staged.Apply(stagedBank,4),"modified calibration must be prepared again");auto invalidSetting=exported;invalidSetting["setting"]["controlled"]="invalid_role";Check(!Workflow::Import(invalidSetting,roundtrip),"invalid controlled identity rejected on single-setting import");
  Check(ReorderAnimations(Presets::Json::array({"arm_raise_diagnostic","arm_rotation_test","missing_bone"}))&&animationOrder.front()=="arm_raise_diagnostic","animation order supports arbitrary valid permutation");auto savedOrder=animationOrder;Check(!ReorderAnimations(Presets::Json::array({"arm_rotation_test","arm_rotation_test","missing_bone"}))&&animationOrder==savedOrder,"duplicate reorder rejected atomically");
  auto baselineHand=hand.rotation,baselineOther=otherHand.rotation;auto baselinePosition=hand.position;gripTarget=Grip::Settings{};presetBank.slots[0].grip=gripTarget;presetBank.slots[0].animation="clip:arm_raise_diagnostic";Check(PreparePreset(0)&&BeginPose(Mode::Custom),"custom animation binds before hand calibration test");gripTarget.values[0]=3;gripTarget.values[3]=20;gripTarget.values[6]+=15;for(int i=0;i<150&&pose.pins;++i)ApplyPose();Check(pose.pins&&!PoseMath::SameRotation(hand.rotation,baselineHand)&&!PoseMath::SamePosition(hand.position,baselinePosition),"custom animation applies extra wrist rotation and palm position");auto oncePosition=hand.position;for(int i=0;i<20&&pose.pins;++i)ApplyPose();Check(PoseMath::SamePosition(hand.position,oncePosition),"custom palm offset does not accumulate each frame");StopPose("custom calibrated restore",true);Check(pins==0&&owners.empty()&&PoseMath::SameRotation(hand.rotation,baselineHand)&&PoseMath::SameRotation(otherHand.rotation,baselineOther)&&PoseMath::SamePosition(hand.position,baselinePosition),"custom calibration restores wrist and palm position");Check(DeleteAnimation("arm_raise_diagnostic")&&!animationLibrary.contains("arm_raise_diagnostic")&&presetBank.slots[0].animation=="clip:arm_raise_diagnostic","animation deletion retains preset reference for missing-animation display");Check(!BeginPose(Mode::Custom),"deleted animation cannot start new pose");
  workflow.ready=true;workflow.prepared=roundtrip;active=true;PanelExecute({PA::Grip,3,10});Check(!workflow.ready,"native slider invalidates prepared snapshot");PanelExecute({PA::Reset,-2});Check(gripTarget.Encode()==Grip::Settings{}.Encode(),"reset all restores bone defaults");active=false;
@@ -267,7 +267,7 @@ int main(){
  if(!failures)std::puts("PASS: simulated runtime binding, non-accumulation, restoration, actor rejection, lease conflict, ambiguous bones, write failure and cleanup");
  boneTarget=Bones::Settings{};selectedClip="absolute_test";
  auto absolute=Presets::Json{{"format","endfield-interaction-animation"},{"version",2},{"rotation_space","absolute_local"},{"target_character","chr_0004_pelica"},{"id","absolute_test"},{"name","absolute test"},{"duration",2},{"distance",1.2},{"actors",Presets::Json::array({{{"role","partner"},{"tracks",Presets::Json::array({{{"bone","Bip001_Head"},{"keys",Presets::Json::array({{{"time",0},{"rotation",{0,.173648f,0,.984808f}},{"position",{0,.3f,0}}},{{"time",2},{"rotation",{0,.173648f,0,.984808f}},{"position",{0,.3f,0}}}})}}})}}})}};
- ImportedAnimation::Clip absoluteClip;Check(absoluteClip.Read(absolute)&&absoluteClip.absolute&&absoluteClip.tracks.size()==1,"v2 parses one animated partner with absolute local rotation and position");auto invalidAbsolute=absolute;invalidAbsolute["actors"][0]["role"]="controlled";Check(!absoluteClip.Read(invalidAbsolute),"v2 target binding cannot be assigned to controlled actor");invalidAbsolute=absolute;invalidAbsolute["actors"][0]["tracks"][0]["keys"][1].erase("position");Check(!absoluteClip.Read(invalidAbsolute),"mixed positional key presence rejected atomically");Check(ImportAnimation(absolute),"absolute FBX result imports");presetBank.slots[0].enabled=true;presetBank.slots[0].controlled="chr_0003_endminf";presetBank.slots[0].animation="clip:absolute_test";presetBank.slots[0].target="chr_0004_pelica";presetBank.slots[0].bones=Bones::Settings{};Check(PreparePreset(0),"absolute preview selects target");auto oldTargetRotation=targetHead.rotation,oldMainRotation=head.rotation,oldMainHand=hand.rotation;auto oldTargetPosition=targetHead.position;targetHead.rotation=Handshake::XYZ(0,40,0);auto targetStart=targetHead.rotation;
+ ImportedAnimation::Clip absoluteClip;Check(absoluteClip.Read(absolute)&&absoluteClip.absolute&&absoluteClip.tracks.size()==1,"v2 parses one animated partner with absolute local rotation and position");auto invalidAbsolute=absolute;invalidAbsolute["actors"][0]["role"]="controlled";invalidAbsolute["target_character"]="bad_character";Check(!absoluteClip.Read(invalidAbsolute),"invalid controlled target character rejected");invalidAbsolute=absolute;invalidAbsolute["actors"][0]["tracks"][0]["keys"][1].erase("position");Check(!absoluteClip.Read(invalidAbsolute),"mixed positional key presence rejected atomically");Check(ImportAnimation(absolute),"absolute FBX result imports");presetBank.slots[0].enabled=true;presetBank.slots[0].controlled="chr_0003_endminf";presetBank.slots[0].animation="clip:absolute_test";presetBank.slots[0].target="chr_0004_pelica";presetBank.slots[0].bones=Bones::Settings{};Check(PreparePreset(0),"absolute preview selects target");auto oldTargetRotation=targetHead.rotation,oldMainRotation=head.rotation,oldMainHand=hand.rotation;auto oldTargetPosition=targetHead.position;targetHead.rotation=Handshake::XYZ(0,40,0);auto targetStart=targetHead.rotation;
  {
   auto& track=animationLibrary.at("absolute_test")->tracks.front();
   const auto previousBone=track.bone;
@@ -952,6 +952,77 @@ StopPose("scene B restore",true);Check(pins==0&&owners.empty()&&PoseMath::SamePo
   Check(!QueueFbxImport(tmpPath,false)&&!fbxJob.waiting,"QueueFbxImport rejects partner import when target is empty");
   std::filesystem::remove(tmpFbx);
   hook=savedHook;fbxJob=savedJob;fbxManagerAction=savedAction;controlledPose=savedPose;workflow.draft=savedDraft;
+ }
+ {
+  // Non-Endmin controlled characters, dual-key (controlled -> target) pair storage,
+  // universal controlled clip reuse, and male-Endmin-only ejaculation gate.
+  auto savedGoName=go.name;auto savedTargetName=targetGo.name;auto savedLast=lastControlled;
+  auto savedDraft=workflow.draft;auto savedPairs=pairedAnimations;auto savedReuse=partnerAnimationReuse;
+  auto savedHook=hook;auto savedJob=fbxJob;
+
+  go.name="chr_0005_chen_postmodel(Clone)#test";
+  DetectAdministrator();
+  Check(lastControlled=="chr_0005_chen"&&workflow.draft.controlled=="chr_0005_chen","non-Endmin character is accepted as controlled character");
+  Check(BeginPose(),"non-Endmin controlled character can start pose");
+  StopPose("non-endmin pose restore",true);
+
+  auto nonEndminClipJson=absolute;
+  nonEndminClipJson["id"]="chen_main_clip";nonEndminClipJson["name"]="chen main";
+  nonEndminClipJson["target_character"]="chr_0005_chen";nonEndminClipJson["actors"][0]["role"]="controlled";
+  ImportedAnimation::Clip nonEndminClip;
+  Check(nonEndminClip.Read(nonEndminClipJson)&&nonEndminClip.targetActor==0&&nonEndminClip.targetCharacter=="chr_0005_chen","controlled v2 clip accepts non-Endmin character");
+
+  const auto tmpMain=std::filesystem::temp_directory_path()/L"eai_test_non_endmin_main.vmd";
+  {std::ofstream out(tmpMain,std::ios::binary);out<<"dummy";}
+  const auto tmpMainUtf8=tmpMain.u8string();const std::string tmpMainPath(tmpMainUtf8.begin(),tmpMainUtf8.end());
+  hook=1;fbxJob=FbxJob{};
+  Check(QueueFbxImport(tmpMainPath,true)&&fbxJob.actor==0&&fbxJob.target=="chr_0005_chen","QueueFbxImport accepts non-Endmin controlled character");
+  CancelFbxImport();std::filesystem::remove(tmpMain);
+
+  // Dual-key (controlled -> target) pair storage: A->B, A->C, B->A, B->C under ONE pair.
+  PairedAnimations::Library dualLib;
+  Presets::Entry ab{};ab.enabled=true;ab.controlled="chr_0002_endminm";ab.target="chr_0004_pelica";ab.animation="clip:absolute_test";ab.controlledAnimation="clip:controlled_test";ab.controlledPose="imported";
+  auto boneAB=Bones::Defaults();boneAB[1]=11;ab.bones.Set("0|@root",boneAB);
+  const auto pairId=dualLib.Create(ab,"動畫甲");
+  auto ac=ab;ac.target="chr_0005_chen";auto boneAC=Bones::Defaults();boneAC[1]=22;ac.bones.Set("0|@root",boneAC);
+  auto ba=ab;ba.controlled="chr_0004_pelica";ba.target="chr_0002_endminm";auto boneBA=Bones::Defaults();boneBA[1]=33;ba.bones.Set("0|@root",boneBA);
+  auto bc=ab;bc.controlled="chr_0004_pelica";bc.target="chr_0005_chen";auto boneBC=Bones::Defaults();boneBC[1]=44;bc.bones.Set("0|@root",boneBC);
+  Check(dualLib.Add(pairId,ac)&&dualLib.Add(pairId,ba)&&dualLib.Add(pairId,bc),"single pair stores A->B, A->C, B->A, B->C independently");
+  Check(dualLib.Has(pairId,"chr_0002_endminm","chr_0004_pelica")&&dualLib.Has(pairId,"chr_0002_endminm","chr_0005_chen")&&
+        dualLib.Has(pairId,"chr_0004_pelica","chr_0002_endminm")&&dualLib.Has(pairId,"chr_0004_pelica","chr_0005_chen")&&
+        !dualLib.Has(pairId,"chr_0006_wolfgd","chr_0005_chen"),"Has distinguishes (controlled -> target) keys");
+  auto bcUpdated=bc;auto boneBC2=Bones::Defaults();boneBC2[1]=55;bcUpdated.bones.Set("0|@root",boneBC2);
+  Check(dualLib.Update(pairId,bcUpdated),"Update modifies B->C without overwriting A->C");
+  PairedAnimations::Library reloaded;
+  Check(reloaded.Read(dualLib.Encode()),"dual-key pair library survives JSON roundtrip");
+  Presets::Entry resolved{};
+  Check(reloaded.Resolve(pairId,"chr_0002_endminm","chr_0005_chen",false,resolved)&&resolved.bones.Get("0|@root")[1]==22,"exact resolve returns A->C untouched");
+  Check(reloaded.Resolve(pairId,"chr_0004_pelica","chr_0005_chen",false,resolved)&&resolved.bones.Get("0|@root")[1]==55,"exact resolve returns updated B->C");
+  Check(reloaded.Resolve(pairId,"chr_0006_wolfgd","chr_0005_chen",true,resolved)&&resolved.controlled=="chr_0006_wolfgd"&&resolved.target=="chr_0005_chen"&&resolved.bones.Get("0|@root")[1]==22,"reuse borrows target variant for new controlled character");
+
+  // Cross-character controlled clip playback respects partnerAnimationReuse.
+  auto crossPartnerJson=absolute;crossPartnerJson["id"]="cross_partner_test";crossPartnerJson["target_character"]="chr_0004_pelica";
+  auto crossMainJson=absolute;crossMainJson["id"]="cross_main_test";crossMainJson["target_character"]="chr_0002_endminm";crossMainJson["actors"][0]["role"]="controlled";
+  Check(ImportAnimation(crossPartnerJson)&&ImportAnimation(crossMainJson),"cross-character clips import for reuse test");
+  auto crossEntry=workflow.draft;crossEntry.enabled=true;crossEntry.controlled="chr_0005_chen";crossEntry.target="chr_0004_pelica";
+  crossEntry.animation="clip:cross_partner_test";crossEntry.controlledAnimation="clip:cross_main_test";crossEntry.controlledPose="imported";
+  partnerAnimationReuse=false;
+  Check(!PrepareEntry(crossEntry),"controlled clip mismatch rejected when reuse is off");
+  partnerAnimationReuse=true;
+  Check(PrepareEntry(crossEntry)&&BeginPose(armedMode),"controlled clip plays on non-Endmin controlled character when reuse is on");
+  StopPose("cross controlled clip restore",true);
+
+  // Ejaculation is strictly restricted to male Endministrator.
+  lastControlled="chr_0005_chen";
+  Check(!ActiveMainSupportsEjaculation(),"non-Endmin controlled character does not trigger ejaculation");
+  lastControlled="chr_0003_endminf";
+  Check(!ActiveMainSupportsEjaculation(),"female Endmin does not trigger ejaculation");
+  lastControlled="chr_0002_endminm";
+  Check(ActiveMainSupportsEjaculation(),"male Endmin supports ejaculation");
+
+  go.name=savedGoName;targetGo.name=savedTargetName;lastControlled=savedLast;
+  workflow.draft=savedDraft;pairedAnimations=savedPairs;partnerAnimationReuse=savedReuse;
+  hook=savedHook;fbxJob=savedJob;
  }
  return failures?1:0;
 }

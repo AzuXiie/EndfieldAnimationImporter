@@ -16,7 +16,8 @@ namespace NativeFacialAnim {
 enum class ClipKind : int {
  Animation = 0,
  Emotion = 1,
- Pose = 2
+ Pose = 2,
+ UnityClip = 3
 };
 
 struct CurveTrack {
@@ -36,6 +37,104 @@ struct CurveTrack {
  }
 };
 
+struct BoneKeySample {
+ PoseMath::Vector3 dpCanon{};             // Canonical (right, up, forward) local-delta in head space, normalized by eye/mouth scale.
+ PoseMath::Quaternion dqCanon{0, 0, 0, 1}; // Canonical (right, up, forward) local-rotation delta in head space (w >= 0).
+ PoseMath::Vector3 scaleRatio{1.f, 1.f, 1.f};
+};
+
+struct BoneTrack {
+ std::string boneNameLower;
+ bool isMouth = false;
+ bool hasPos = false;
+ bool hasRot = false;
+ bool hasScale = false;
+ std::vector<BoneKeySample> samples;
+
+ void Sample(float time, float duration, PoseMath::Vector3& outDp, PoseMath::Quaternion& outDq, PoseMath::Vector3& outScale) const {
+  outDp = {};
+  outDq = {0.f, 0.f, 0.f, 1.f};
+  outScale = {1.f, 1.f, 1.f};
+  if (samples.empty()) return;
+  if (samples.size() == 1 || duration <= 1e-4f) {
+   outDp = samples[0].dpCanon;
+   outDq = samples[0].dqCanon;
+   outScale = samples[0].scaleRatio;
+   return;
+  }
+  const float u = std::clamp(time / duration, 0.f, 1.f) * static_cast<float>(samples.size() - 1);
+  const size_t i0 = std::min(static_cast<size_t>(std::floor(u)), samples.size() - 1);
+  const size_t i1 = std::min(i0 + 1, samples.size() - 1);
+  const float frac = std::clamp(u - static_cast<float>(i0), 0.f, 1.f);
+  const auto& a = samples[i0];
+  const auto& b = samples[i1];
+  outDp = {
+   a.dpCanon.x + (b.dpCanon.x - a.dpCanon.x) * frac,
+   a.dpCanon.y + (b.dpCanon.y - a.dpCanon.y) * frac,
+   a.dpCanon.z + (b.dpCanon.z - a.dpCanon.z) * frac
+  };
+  outScale = {
+   a.scaleRatio.x + (b.scaleRatio.x - a.scaleRatio.x) * frac,
+   a.scaleRatio.y + (b.scaleRatio.y - a.scaleRatio.y) * frac,
+   a.scaleRatio.z + (b.scaleRatio.z - a.scaleRatio.z) * frac
+  };
+  PoseMath::Quaternion qb = b.dqCanon;
+  const float dot = a.dqCanon.x * qb.x + a.dqCanon.y * qb.y + a.dqCanon.z * qb.z + a.dqCanon.w * qb.w;
+  if (dot < 0.f) { qb.x = -qb.x; qb.y = -qb.y; qb.z = -qb.z; qb.w = -qb.w; }
+  outDq = {
+   a.dqCanon.x + (qb.x - a.dqCanon.x) * frac,
+   a.dqCanon.y + (qb.y - a.dqCanon.y) * frac,
+   a.dqCanon.z + (qb.z - a.dqCanon.z) * frac,
+   a.dqCanon.w + (qb.w - a.dqCanon.w) * frac
+  };
+  if (!PoseMath::Normalize(outDq)) outDq = {0.f, 0.f, 0.f, 1.f};
+ }
+};
+
+inline bool IsFacialBoneName(std::string_view lowerName) {
+ if (lowerName.empty()) return false;
+ if (lowerName == "face_head" || lowerName == "bip001_head" || lowerName == "bip001_headnub") return false;
+ if (lowerName.find("hair") != std::string_view::npos ||
+     lowerName.find("horn") != std::string_view::npos ||
+     (lowerName.find("ear") != std::string_view::npos && lowerName.find("tear") == std::string_view::npos) ||
+     lowerName.find("hat") != std::string_view::npos ||
+     lowerName.find("acc") != std::string_view::npos ||
+     lowerName.find("cloth") != std::string_view::npos ||
+     lowerName.find("glass") != std::string_view::npos ||
+     lowerName.find("mask") != std::string_view::npos ||
+     lowerName.find("ribbon") != std::string_view::npos ||
+     lowerName.find("ahoge") != std::string_view::npos) {
+  return false;
+ }
+ return lowerName.find("eye") != std::string_view::npos ||
+        lowerName.find("brow") != std::string_view::npos ||
+        lowerName.find("lip") != std::string_view::npos ||
+        lowerName.find("jaw") != std::string_view::npos ||
+        lowerName.find("tooth") != std::string_view::npos ||
+        lowerName.find("teeth") != std::string_view::npos ||
+        lowerName.find("tongue") != std::string_view::npos ||
+        lowerName.find("mouth") != std::string_view::npos ||
+        lowerName.find("cheek") != std::string_view::npos ||
+        lowerName.find("nose") != std::string_view::npos ||
+        lowerName.find("chin") != std::string_view::npos ||
+        lowerName.find("lash") != std::string_view::npos ||
+        lowerName.find("pupil") != std::string_view::npos ||
+        lowerName.find("iris") != std::string_view::npos ||
+        lowerName.find("highlight") != std::string_view::npos ||
+        lowerName.find("tear") != std::string_view::npos ||
+        lowerName.starts_with("face");
+}
+
+inline bool IsMouthFacialBoneName(std::string_view lowerName) {
+ return lowerName.find("lip") != std::string_view::npos ||
+        lowerName.find("jaw") != std::string_view::npos ||
+        lowerName.find("tooth") != std::string_view::npos ||
+        lowerName.find("teeth") != std::string_view::npos ||
+        lowerName.find("tongue") != std::string_view::npos ||
+        lowerName.find("mouth") != std::string_view::npos ||
+        lowerName.find("chin") != std::string_view::npos;
+}
+
 struct ClipEntry {
  std::string id;
  std::string characterId; // e.g. "chr_0004_pelica" or "__shared__"
@@ -49,6 +148,7 @@ struct ClipEntry {
  bool loaded = false;
  bool loadFailed = false;
  std::vector<CurveTrack> curves;
+ std::vector<BoneTrack> boneTracks; // Full per-bone facial trajectories for 1:1 UnityClip replay
 };
 
 struct BoneDeltaHint {
@@ -132,6 +232,16 @@ inline std::string IdentifyCharacterFromText(std::string_view text) {
  }
  if (!bestId.empty()) return bestId;
 
+ // 2b. Glued slug aliases seen in Endfield emotion/anim filenames (e.g. purrchenaidlea, chenanimattack01, dapananim*, thinkpelicathink01).
+ if (lower.find("purrchena") != std::string::npos || lower.find("chenanim") != std::string::npos) return "chr_0005_chen";
+ if (lower.find("pelicathink") != std::string::npos) return "chr_0004_pelica";
+ for (const auto& [id, label] : allChars) {
+  (void)label;
+  const std::string slug = CharacterSlug(id);
+  if (slug.size() < 4) continue;
+  if (lower.find(slug + "anim") != std::string::npos) return id;
+ }
+
  // 3. Fallback regex-like scan for any unknown chr_NNNN_xxxx token.
  size_t pos = lower.find("chr_");
  if (pos != std::string::npos && pos + 9 < lower.size()) {
@@ -152,7 +262,7 @@ inline std::string IdentifyCharacterFromText(std::string_view text) {
 }
 
 inline std::string CharacterGroupLabel(std::string_view charId) {
- if (charId.empty() || charId == "__shared__") return "通用／共用表情";
+ if (charId.empty() || charId == "__shared__") return "通用情緒／表情（全角色適用）";
  return CharacterNames::Name(std::string(charId));
 }
 
@@ -209,7 +319,14 @@ inline std::string FormatClipDisplayName(std::string_view rawName, std::string_v
  if (s.empty()) s = std::string(rawName);
 
  char suffix[48]{};
- if (kind == ClipKind::Animation && duration > 0.01f) {
+ if (kind == ClipKind::UnityClip) {
+  if (duration > 0.01f) {
+   std::snprintf(suffix, sizeof(suffix), " (%.1fs)", duration);
+   s = "[動作] " + s + suffix;
+  } else {
+   s = "[動作] " + s;
+  }
+ } else if (kind == ClipKind::Animation && duration > 0.01f) {
   std::snprintf(suffix, sizeof(suffix), " (%.1fs)", duration);
   s += suffix;
  } else if (kind == ClipKind::Emotion) {
@@ -266,36 +383,78 @@ inline EvalResult EvaluateClipToStudioSlot(
   const std::string low = ToLowerAscii(track.ctrlName);
   bool mapped = false;
 
-  // 1. Exact Vowels (A/I/U/E/O)
-  if (low == "a" || low == "mouth_a" || low == "vowel_a" || low == "phoneme_a") {
+  // 0. Direct sampled Unity AnimationClip channels (exact Studio coordinates)
+  if (low.starts_with("__clip_")) {
+   const float rawClamped = std::clamp(rawW, -30.f, 30.f);
+   const float unitClamped = std::clamp(rawW, 0.f, 1.f);
+   if (low == "__clip_eye_close") { slot.eyeClose = std::max(slot.eyeClose, unitClamped); mapped = true; }
+   else if (low == "__clip_eye_smile") { slot.eyeSmile = std::max(slot.eyeSmile, unitClamped); mapped = true; }
+   else if (low == "__clip_eye_attack") { slot.eyeAttack = std::max(slot.eyeAttack, unitClamped); mapped = true; }
+   else if (low == "__clip_brow_up") { browUp.Add(low, unitClamped); mapped = true; }
+   else if (low == "__clip_brow_down") { browDown.Add(low, unitClamped); mapped = true; }
+   else if (low == "__clip_brow_angry") { browAngry.Add(low, unitClamped); mapped = true; }
+   else if (low == "__clip_brow_sad") { browSad.Add(low, unitClamped); mapped = true; }
+   else if (low == "__clip_gaze_up") { slot.gazeUp = std::max(slot.gazeUp, unitClamped); mapped = true; }
+   else if (low == "__clip_gaze_down") { slot.gazeDown = std::max(slot.gazeDown, unitClamped); mapped = true; }
+   else if (low == "__clip_gaze_cross") { slot.gazeCross = std::max(slot.gazeCross, unitClamped); mapped = true; }
+   else if (low == "__clip_mouth_upper_up_mm") { slot.upperCenterUpMm += rawClamped; mapped = true; }
+   else if (low == "__clip_mouth_lower_up_mm") { slot.lowerCenterUpMm += rawClamped; mapped = true; }
+   else if (low == "__clip_mouth_corner_up_mm") { slot.cornerUpMm += rawClamped; mapped = true; }
+   else if (low == "__clip_mouth_corner_wide_mm") { slot.cornerWideMm += rawClamped; mapped = true; }
+   else if (low == "__clip_mouth_fwd_mm") { slot.lipsFwdMm += rawClamped; mapped = true; }
+   else if (low == "__clip_mouth_teeth_up_mm") { slot.teethUpMm += rawClamped; mapped = true; }
+   else if (low == "__clip_mouth_jaw_deg") { slot.jawDeg += rawClamped; mapped = true; }
+   if (mapped) { ++out.mappedControls; anyMapped = true; }
+   continue;
+  }
+
+  // 1. Exact Vowels & Endfield emotion-suffixed vowels (mouth_a_happy_ctrl, mouth_i_angry_ctrl, etc.)
+  const auto isVowelCtrl = [&](char v) {
+   const std::string p1 = std::string("mouth_") + v + "_";
+   return low == std::string(1, v) || low == std::string("mouth_") + v || low == std::string("vowel_") + v ||
+          low == std::string("phoneme_") + v || low.starts_with(p1);
+  };
+  if (isVowelCtrl('a')) {
    slot.mouthA = std::max(slot.mouthA, posW); mapped = true;
-  } else if (low == "i" || low == "mouth_i" || low == "vowel_i" || low == "phoneme_i") {
+  } else if (isVowelCtrl('i')) {
    slot.mouthI = std::max(slot.mouthI, posW); mapped = true;
-  } else if (low == "u" || low == "mouth_u" || low == "vowel_u" || low == "phoneme_u") {
+  } else if (isVowelCtrl('u') || low.find("wuu") != std::string::npos) {
    slot.mouthU = std::max(slot.mouthU, posW); mapped = true;
-  } else if (low == "e" || low == "mouth_e" || low == "vowel_e" || low == "phoneme_e") {
+  } else if (isVowelCtrl('e') || low.find("eeebs") != std::string::npos) {
    slot.mouthE = std::max(slot.mouthE, posW); mapped = true;
-  } else if (low == "o" || low == "mouth_o" || low == "vowel_o" || low == "phoneme_o") {
+  } else if (isVowelCtrl('o')) {
    slot.mouthO = std::max(slot.mouthO, posW); mapped = true;
   }
+  if (mapped && low.starts_with("mouth_")) {
+   if (low.find("happy") != std::string::npos) slot.cornerUpMm += 2.2f * posW;
+   else if (low.find("angry") != std::string::npos || low.find("sad") != std::string::npos) slot.cornerUpMm -= 1.8f * posW;
+  }
   // 2. Native Eye Controls
-  else if (low.find("eye") != std::string::npos || low.find("blink") != std::string::npos || low.find("wink") != std::string::npos || low.find("lid") != std::string::npos) {
-   if (low.find("close") != std::string::npos || low.find("blink") != std::string::npos || low.find("wink") != std::string::npos) {
-    eyeClose.Add(low, posW); mapped = true;
-   } else if (low.find("relax") != std::string::npos || low.find("smile") != std::string::npos || low.find("happy") != std::string::npos || low.find("joy") != std::string::npos || low.find("gentle") != std::string::npos) {
+  else if (low.find("eye") != std::string::npos || low.find("blink") != std::string::npos || low.find("wink") != std::string::npos || low.find("lid") != std::string::npos || low.find("squint") != std::string::npos) {
+   if (low.find("close") != std::string::npos || low.find("blink") != std::string::npos || low.find("wink") != std::string::npos || low.find("pain") != std::string::npos || low.find("injured") != std::string::npos) {
+    eyeClose.Add(low, posW * (low.find("pain") != std::string::npos || low.find("injured") != std::string::npos ? 0.70f : 1.0f)); mapped = true;
+   } else if (low.find("jitome") != std::string::npos) {
+    eyeAttack.Add(low, posW * 0.65f);
+    eyeClose.Add(low, posW * 0.35f);
+    mapped = true;
+   } else if (low.find("kusyo") != std::string::npos) {
+    eyeSmile.Add(low, posW * 0.65f);
+    eyeClose.Add(low, posW * 0.25f);
+    mapped = true;
+   } else if (low.find("relax") != std::string::npos || low.find("smile") != std::string::npos || low.find("happy") != std::string::npos || low.find("laugh") != std::string::npos || low.find("joy") != std::string::npos || low.find("gentle") != std::string::npos || low.find("favour") != std::string::npos || low.find("care") != std::string::npos || low.find("shy") != std::string::npos || low.find("deyi") != std::string::npos || low.find("confidence") != std::string::npos) {
     eyeSmile.Add(low, posW); mapped = true;
-   } else if (low.find("attack") != std::string::npos || low.find("angry") != std::string::npos || low.find("sharp") != std::string::npos || low.find("squint") != std::string::npos || low.find("narrow") != std::string::npos || low.find("serious") != std::string::npos) {
+   } else if (low.find("attack") != std::string::npos || low.find("angry") != std::string::npos || low.find("anger") != std::string::npos || low.find("sharp") != std::string::npos || low.find("squint") != std::string::npos || low.find("narrow") != std::string::npos || low.find("serious") != std::string::npos || low.find("tsundere") != std::string::npos || low.find("contempt") != std::string::npos || low.find("despise") != std::string::npos || low.find("disdain") != std::string::npos || low.find("fightidle") != std::string::npos || low.find("sprint") != std::string::npos || low.find("puzzle") != std::string::npos) {
     eyeAttack.Add(low, posW); mapped = true;
-   } else if (low.find("sad") != std::string::npos || low.find("worry") != std::string::npos || low.find("half") != std::string::npos) {
+   } else if (low.find("sad") != std::string::npos || low.find("worry") != std::string::npos || low.find("worried") != std::string::npos || low.find("half") != std::string::npos || low.find("tired") != std::string::npos || low.find("vertigo") != std::string::npos || low.find("think") != std::string::npos) {
     eyeClose.Add(low, posW * 0.45f);
     eyeSmile.Add(low, posW * 0.35f);
     mapped = true;
-   } else if (low.find("pupil") != std::string::npos || low.find("shrink") != std::string::npos || low.find("shock") != std::string::npos || low.find("surprise") != std::string::npos || low.find("fear") != std::string::npos) {
+   } else if (low.find("pupil") != std::string::npos || low.find("shrink") != std::string::npos || low.find("scale_d") != std::string::npos || low.find("shock") != std::string::npos || low.find("surprise") != std::string::npos || low.find("fear") != std::string::npos || low.find("afraid") != std::string::npos) {
     slot.shrink = std::max(slot.shrink, posW * 0.75f);
     mapped = true;
-   } else if (low.find("lookup") != std::string::npos || low.find("look_u") != std::string::npos || low.find("_up") != std::string::npos) {
+   } else if (low.find("lookup") != std::string::npos || low.find("look_u") != std::string::npos || low.find("offset_u") != std::string::npos || low.find("_up") != std::string::npos) {
     slot.gazeUp = std::max(slot.gazeUp, posW); mapped = true;
-   } else if (low.find("lookdown") != std::string::npos || low.find("look_d") != std::string::npos || low.find("_dn") != std::string::npos || low.find("_down") != std::string::npos) {
+   } else if (low.find("lookdown") != std::string::npos || low.find("look_d") != std::string::npos || low.find("offset_d") != std::string::npos || low.find("_dn") != std::string::npos || low.find("_down") != std::string::npos) {
     slot.gazeDown = std::max(slot.gazeDown, posW); mapped = true;
    } else if (low.find("cross") != std::string::npos || low.find("lookin") != std::string::npos) {
     slot.gazeCross = std::max(slot.gazeCross, posW); mapped = true;
@@ -303,12 +462,12 @@ inline EvalResult EvaluateClipToStudioSlot(
   }
   // 3. Native Brow Controls
   else if (low.find("brow") != std::string::npos) {
-   if (low.find("attack") != std::string::npos || low.find("angry") != std::string::npos || low.find("fury") != std::string::npos || low.find("furrow") != std::string::npos || low.find("serious") != std::string::npos || low.find("frown") != std::string::npos) {
+   if (low.find("attack") != std::string::npos || low.find("angry") != std::string::npos || low.find("anger") != std::string::npos || low.find("fury") != std::string::npos || low.find("furrow") != std::string::npos || low.find("serious") != std::string::npos || low.find("frown") != std::string::npos || low.find("tsundere") != std::string::npos || low.find("contempt") != std::string::npos || low.find("despise") != std::string::npos || low.find("disdain") != std::string::npos || low.find("fightidle") != std::string::npos || low.find("jitome") != std::string::npos || low.find("sprint") != std::string::npos) {
     browAngry.Add(low, posW); mapped = true;
-   } else if (low.find("relax") != std::string::npos || low.find("sad") != std::string::npos || low.find("worry") != std::string::npos || low.find("trouble") != std::string::npos || low.find("grief") != std::string::npos || low.find("shy") != std::string::npos) {
+   } else if (low.find("relax") != std::string::npos || low.find("sad") != std::string::npos || low.find("worry") != std::string::npos || low.find("worried") != std::string::npos || low.find("trouble") != std::string::npos || low.find("grief") != std::string::npos || low.find("shy") != std::string::npos || low.find("pain") != std::string::npos || low.find("injured") != std::string::npos || low.find("afraid") != std::string::npos || low.find("puzzle") != std::string::npos || low.find("vertigo") != std::string::npos || low.find("komari") != std::string::npos || low.find("tired") != std::string::npos || low.find("think") != std::string::npos || low.find("care") != std::string::npos) {
     browSad.Add(low, posW); mapped = true;
-   } else if (low.find("offset_u") != std::string::npos || low.find("_up") != std::string::npos || low.find("raise") != std::string::npos || low.find("surprise") != std::string::npos) {
-    browUp.Add(low, posW); mapped = true;
+   } else if (low.find("offset_u") != std::string::npos || low.find("_up") != std::string::npos || low.find("raise") != std::string::npos || low.find("surprise") != std::string::npos || low.find("laugh") != std::string::npos || low.find("happy") != std::string::npos || low.find("smile") != std::string::npos || low.find("favour") != std::string::npos || low.find("confidence") != std::string::npos) {
+    browUp.Add(low, posW * (low.find("surprise") != std::string::npos || low.find("offset_u") != std::string::npos || low.find("raise") != std::string::npos ? 1.0f : 0.45f)); mapped = true;
    } else if (low.find("offset_d") != std::string::npos || low.find("_dn") != std::string::npos || low.find("_down") != std::string::npos || low.find("lower") != std::string::npos) {
     browDown.Add(low, posW); mapped = true;
    }
@@ -355,11 +514,86 @@ inline EvalResult EvaluateClipToStudioSlot(
 
   // 6. Keyword fallback for unmapped mouth/lip/jaw controls (when no SMC bone hint is loaded)
   if (!mapped && (low.find("mouth") != std::string::npos || low.find("lip") != std::string::npos || low.find("jaw") != std::string::npos || low.find("smile") != std::string::npos)) {
-   if (low.find("smile") != std::string::npos || low.find("happy") != std::string::npos || low.find("joy") != std::string::npos || low.find("grin") != std::string::npos || low.find("corner_u") != std::string::npos) {
+   if (low.find("laugh") != std::string::npos) {
+    slot.cornerUpMm += 4.0f * posW;
+    slot.cornerWideMm += 2.6f * posW;
+    slot.jawDeg += 4.5f * posW;
+    slot.lowerCenterUpMm -= 4.2f * posW;
+    slot.teethUpMm -= 2.4f * posW;
+    mapped = true;
+   } else if (low.find("smile") != std::string::npos || low.find("happy") != std::string::npos || low.find("joy") != std::string::npos || low.find("grin") != std::string::npos || low.find("favour") != std::string::npos || low.find("care") != std::string::npos || low.find("confidence") != std::string::npos || low.find("corner_u") != std::string::npos) {
     slot.cornerUpMm += 3.2f * posW;
     slot.cornerWideMm += 2.2f * posW;
     mapped = true;
-   } else if (low.find("sad") != std::string::npos || low.find("frown") != std::string::npos || low.find("angry") != std::string::npos || low.find("attack") != std::string::npos || low.find("corner_d") != std::string::npos) {
+   } else if (low.find("shy") != std::string::npos) {
+    slot.cornerUpMm += 2.0f * posW;
+    slot.cornerWideMm -= 0.8f * posW;
+    slot.blush = std::max(slot.blush, 0.55f * posW);
+    slot.blushChannel = 3;
+    mapped = true;
+   } else if (low.find("tsundere") != std::string::npos || low.find("contempt") != std::string::npos || low.find("despise") != std::string::npos || low.find("disdain") != std::string::npos) {
+    slot.cornerUpMm -= 2.4f * posW;
+    slot.lipsFwdMm += 1.4f * posW;
+    mapped = true;
+   } else if (low.find("pain") != std::string::npos || low.find("injured") != std::string::npos || low.find("vertigo") != std::string::npos) {
+    slot.cornerUpMm -= 2.0f * posW;
+    slot.jawDeg += 3.0f * posW;
+    slot.lowerCenterUpMm -= 2.8f * posW;
+    slot.teethUpMm -= 1.6f * posW;
+    mapped = true;
+   } else if (low.find("tired") != std::string::npos || low.find("tan_") != std::string::npos) {
+    slot.cornerUpMm -= 1.4f * posW;
+    slot.jawDeg += 3.2f * posW;
+    slot.lowerCenterUpMm -= 3.0f * posW;
+    mapped = true;
+   } else if (low.find("komari") != std::string::npos) {
+    slot.cornerUpMm -= 2.2f * posW;
+    slot.jawDeg += 1.5f * posW;
+    slot.lowerCenterUpMm -= 1.2f * posW;
+    mapped = true;
+   } else if (low.find("fightidle") != std::string::npos || low.find("sprint") != std::string::npos) {
+    slot.cornerUpMm -= 1.4f * posW;
+    slot.jawDeg += 1.8f * posW;
+    slot.lowerCenterUpMm -= 1.5f * posW;
+    mapped = true;
+   } else if (low.find("shch") != std::string::npos) {
+    slot.mouthU = std::max(slot.mouthU, 0.55f * posW);
+    slot.lipsFwdMm += 2.0f * posW;
+    mapped = true;
+   } else if (low.find("fvas") != std::string::npos || low.find("fvbl") != std::string::npos || low.find("fvbs") != std::string::npos) {
+    slot.lowerCenterUpMm += 1.0f * posW;
+    slot.cornerWideMm += 1.2f * posW;
+    slot.jawDeg += 1.2f * posW;
+    mapped = true;
+   } else if (low.find("pbm") != std::string::npos) {
+    slot.lowerCenterUpMm += 1.5f * posW;
+    slot.upperCenterUpMm -= 1.0f * posW;
+    mapped = true;
+   } else if (low.find("offset_u") != std::string::npos) {
+    slot.upperCenterUpMm += 1.5f * posW;
+    slot.lowerCenterUpMm += 1.5f * posW;
+    mapped = true;
+   } else if (low.find("offset_d") != std::string::npos) {
+    slot.upperCenterUpMm -= 1.5f * posW;
+    slot.lowerCenterUpMm -= 1.5f * posW;
+    mapped = true;
+   } else if (low.find("scale_u") != std::string::npos) {
+    slot.cornerWideMm += 2.5f * posW;
+    mapped = true;
+   } else if (low.find("scale_d") != std::string::npos) {
+    slot.cornerWideMm -= 2.5f * posW;
+    mapped = true;
+   } else if (low.find("think") != std::string::npos) {
+    slot.cornerUpMm -= 0.8f * posW;
+    slot.lipsFwdMm += 0.8f * posW;
+    mapped = true;
+   } else if (low.find("surprise") != std::string::npos || low.find("shock") != std::string::npos || low.find("afraid") != std::string::npos || low.find("fear") != std::string::npos) {
+    slot.jawDeg += 4.2f * posW;
+    slot.lowerCenterUpMm -= 3.8f * posW;
+    slot.teethUpMm -= 2.2f * posW;
+    slot.cornerWideMm -= 1.4f * posW;
+    mapped = true;
+   } else if (low.find("sad") != std::string::npos || low.find("frown") != std::string::npos || low.find("angry") != std::string::npos || low.find("anger") != std::string::npos || low.find("attack") != std::string::npos || low.find("worried") != std::string::npos || low.find("puzzle") != std::string::npos || low.find("serious") != std::string::npos || low.find("corner_d") != std::string::npos) {
     slot.cornerUpMm -= 2.8f * posW;
     mapped = true;
    } else if (low.find("wide") != std::string::npos || low.find("stretch") != std::string::npos) {

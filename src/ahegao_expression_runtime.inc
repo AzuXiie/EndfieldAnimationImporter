@@ -76,6 +76,18 @@ struct AhegaoRuntime {
  TrackedBone fallbackJaw{};
  std::vector<TrackedBone> tongues;
 
+ struct NamedFaceBone {
+  TrackedBone state{};
+  PoseMath::Vector3 invParentScale{1.f, 1.f, 1.f};
+  bool isMouth = false;
+ };
+ std::unordered_map<std::string, NamedFaceBone> namedFaceBones;
+ bool directBoneActive = false;
+ std::string directClipId;
+ float directDuration = 0.f;
+ float directTime = 0.f;
+ std::vector<NativeFacialAnim::BoneTrack> directBoneTracks;
+
  void* mpb = nullptr;
  int propEmotionBlend = 0;
  int propEmotionIndex = 0;
@@ -205,6 +217,25 @@ bool ResolveBoneHeadSpace(void* bone, void* head, PoseMath::Vector3& outPosInHea
  return true;
 }
 
+PoseMath::Vector3 ResolveBoneParentScale(void* bone, void* head) {
+ PoseMath::Vector3 acc{1.f, 1.f, 1.f};
+ if (!Living(bone) || !Living(head) || !methods[LocalScale].resolved.method_info) return acc;
+ void* cur = Call(Parent, bone);
+ int steps = 0;
+ while (cur && cur != head && steps < 8) {
+  if (!Living(cur)) break;
+  PoseMath::Vector3 ls{1.f, 1.f, 1.f};
+  if (Value(LocalScale, cur, ls) && PoseMath::Finite(ls)) {
+   acc.x *= ls.x;
+   acc.y *= ls.y;
+   acc.z *= ls.z;
+  }
+  cur = Call(Parent, cur);
+  ++steps;
+ }
+ return acc;
+}
+
 void RestoreAhegaoBone(AhegaoRuntime::TrackedBone& bone) {
  if (!bone.moved && !bone.rotated && !bone.scaled) return;
  if (Living(bone.bone)) {
@@ -286,6 +317,7 @@ void RemoveAhegaoLayer() {
  for (auto& b : ahegao.highlights) RestoreAhegaoBone(b);
  for (auto& b : ahegao.eyes) RestoreAhegaoBone(b.state);
  for (auto& sb : ahegao.smc.bones) RestoreAhegaoBone(sb.state);
+ for (auto& kv : ahegao.namedFaceBones) RestoreAhegaoBone(kv.second.state);
 }
 
 void ClearAhegao(bool restore = true) {
@@ -317,6 +349,7 @@ void ClearAhegao(bool restore = true) {
  ahegao.jawHinge = {};
  ahegao.fallbackJaw = {};
  ahegao.tongues.clear();
+ ahegao.namedFaceBones.clear();
  ahegao.mpb = nullptr;
  ahegao.propEmotionBlend = 0;
  ahegao.propEmotionIndex = 0;
@@ -375,7 +408,7 @@ void RefreshLiveStudioFrame() {
 
 void SyncExpressionIdleStatus() {
  ahegao.settings.Clamp();
- ahegao.enabled = ahegao.settings.AnyEnabled() || ahegao.studio.previewEnabled;
+ ahegao.enabled = ahegao.settings.AnyEnabled() || ahegao.studio.previewEnabled || ahegao.directBoneActive;
  if (!ahegao.enabled) {
   ahegao.status = "表情設定未啟用";
  } else if (!hook) {
@@ -389,6 +422,7 @@ void ResetExpressionSettings() {
  const bool hadGazeHold = ahegao.settings.gazeHold;
  ahegao.settings = {};
  ahegao.studio.previewEnabled = false;
+ ahegao.directBoneActive = false;
  ahegao.enabled = false;
  if (hadGazeHold) ahegao.holdCaptured = false;
  SyncExpressionIdleStatus();
@@ -742,6 +776,19 @@ bool BindAhegao(void* model, void* root, const std::string& targetId) {
  for (const auto& b : bones) {
   if (!Living(b.bone)) continue;
   ahegao.headBoneSet.insert(b.bone);
+  const std::string lowBone = NativeFacialAnim::ToLowerAscii(b.info.name);
+  if (NativeFacialAnim::IsFacialBoneName(lowBone) && !ahegao.namedFaceBones.contains(lowBone)) {
+   AhegaoRuntime::NamedFaceBone nb{};
+   nb.state = makeTracked(b.bone);
+   const auto ps = ResolveBoneParentScale(b.bone, head);
+   nb.invParentScale = {
+    std::abs(ps.x) > 1e-4f ? (1.f / ps.x) : 1.f,
+    std::abs(ps.y) > 1e-4f ? (1.f / ps.y) : 1.f,
+    std::abs(ps.z) > 1e-4f ? (1.f / ps.z) : 1.f
+   };
+   nb.isMouth = NativeFacialAnim::IsMouthFacialBoneName(lowBone);
+   ahegao.namedFaceBones.emplace(lowBone, std::move(nb));
+  }
   const auto role = AhegaoExpression::ClassifySpatialMouthBone(b.info.name);
   if (role == AhegaoExpression::SpatialMouthRole::JawHinge) {
    if (!jawHingeBone) jawHingeBone = b.bone;
@@ -957,10 +1004,10 @@ void ApplyAhegaoBlush(float blushWeight, int blushIndex) {
 
 void PumpAhegao(float dt) {
  ahegao.settings.Clamp();
- ahegao.enabled = ahegao.settings.AnyEnabled() || ahegao.studio.previewEnabled;
+ ahegao.enabled = ahegao.settings.AnyEnabled() || ahegao.studio.previewEnabled || ahegao.directBoneActive;
  const bool mouthOwned = MouthAttachmentOwnsMouth();
  const bool interactionActive = InteractionPleasureActive();
- const bool wantsMouth = ahegao.studio.previewEnabled || ahegao.settings.mouthMode != 0 || ahegao.settings.tongueMode == 2 ||
+ const bool wantsMouth = ahegao.directBoneActive || ahegao.studio.previewEnabled || ahegao.settings.mouthMode != 0 || ahegao.settings.tongueMode == 2 ||
   (ahegao.settings.climaxPreset != 0 && !ahegao.settings.autoLink) ||
   (ahegao.settings.autoLink && (interactionActive || ahegao.weights.pleasure > 0.01f || ahegao.weights.climax > 0.01f));
  ahegao.mouthYielded = wantsMouth && mouthOwned;
@@ -1020,6 +1067,96 @@ void PumpAhegao(float dt) {
 
  const auto& w = ahegao.weights;
  const bool canScale = methods[LocalScale].resolved.method_info && methods[SetLocalScale].resolved.method_info;
+
+ // Step 0: Direct 1:1 per-bone facial animation replay for sampled Unity AnimationClips (relax_sp, relax_react, etc.).
+ if (ahegao.directBoneActive && !ahegao.directBoneTracks.empty() && !ahegao.namedFaceBones.empty() && ahegao.frame.valid) {
+  if (ahegao.smc.ready && ahegao.smc.core) {
+   auto& smc = ahegao.smc;
+   if (smcSchema.offPauseEmotion >= 16) {
+    if (!smc.pauseEmotionCaptured) smc.pauseEmotionCaptured = SmcReadBooleanRaw(smc.core, smcSchema.offPauseEmotion, &smc.origPauseEmotion);
+    if (smc.pauseEmotionCaptured) { SmcWriteBooleanRaw(smc.core, smcSchema.offPauseEmotion, true); smc.pausedEmotionActive = true; }
+   }
+   if (smcSchema.offPauseAutoBlink >= 16) {
+    if (!smc.pauseBlinkCaptured) smc.pauseBlinkCaptured = SmcReadBooleanRaw(smc.core, smcSchema.offPauseAutoBlink, &smc.origPauseBlink);
+    if (smc.pauseBlinkCaptured) { SmcWriteBooleanRaw(smc.core, smcSchema.offPauseAutoBlink, true); smc.pausedBlinkActive = true; }
+   }
+  }
+  const auto& f = ahegao.frame;
+  const float dstHand = (AhegaoExpression::Dot(AhegaoExpression::Cross(f.right, f.up), f.forward) >= 0.f) ? 1.f : -1.f;
+  int appliedBones = 0;
+  for (const auto& bt : ahegao.directBoneTracks) {
+   if (mouthOwned && bt.isMouth) continue;
+   auto it = ahegao.namedFaceBones.find(bt.boneNameLower);
+   if (it == ahegao.namedFaceBones.end()) continue;
+   auto& nb = it->second;
+   if (!Living(nb.state.bone)) continue;
+
+   PoseMath::Vector3 dpCanon{};
+   PoseMath::Quaternion dqCanon{0.f, 0.f, 0.f, 1.f};
+   PoseMath::Vector3 scaleRatio{1.f, 1.f, 1.f};
+   bt.Sample(ahegao.directTime, ahegao.directDuration, dpCanon, dqCanon, scaleRatio);
+
+   bool boneTouched = false;
+   if (bt.hasPos && AhegaoExpression::Length(dpCanon) > 1e-6f &&
+       Value(LocalPosition, nb.state.bone, nb.state.basePos) && PoseMath::Finite(nb.state.basePos)) {
+    const float sc = bt.isMouth ? ahegao.mouthTravelScale : f.eyeScale;
+    const auto dpHead = AhegaoExpression::Add(
+     AhegaoExpression::Add(
+      AhegaoExpression::Scale(f.right, dpCanon.x * sc),
+      AhegaoExpression::Scale(f.up, dpCanon.y * sc)),
+     AhegaoExpression::Scale(f.forward, dpCanon.z * sc));
+    auto dpLocal = AhegaoExpression::ToParentSpace(nb.state.parentFromHead, dpHead);
+    dpLocal = {dpLocal.x * nb.invParentScale.x, dpLocal.y * nb.invParentScale.y, dpLocal.z * nb.invParentScale.z};
+    nb.state.writtenPos = AhegaoExpression::Add(nb.state.basePos, dpLocal);
+    if (PoseMath::Finite(nb.state.writtenPos)) {
+     void* args[]{&nb.state.writtenPos};
+     Call(SetLocalPosition, nb.state.bone, args, &nb.state.moved);
+     boneTouched = boneTouched || nb.state.moved;
+    }
+   }
+   if (bt.hasRot && (dqCanon.x * dqCanon.x + dqCanon.y * dqCanon.y + dqCanon.z * dqCanon.z) > 1e-8f &&
+       Rotation(nb.state.bone, nb.state.baseRot)) {
+    const auto vHead = AhegaoExpression::Add(
+     AhegaoExpression::Add(
+      AhegaoExpression::Scale(f.right, dqCanon.x * dstHand),
+      AhegaoExpression::Scale(f.up, dqCanon.y * dstHand)),
+     AhegaoExpression::Scale(f.forward, dqCanon.z * dstHand));
+    PoseMath::Quaternion qHead{vHead.x, vHead.y, vHead.z, dqCanon.w};
+    if (PoseMath::Normalize(qHead)) {
+     const auto qLocal = AhegaoExpression::ToParentSpace(nb.state.parentFromHead, qHead);
+     nb.state.writtenRot = PoseMath::Multiply(qLocal, nb.state.baseRot);
+     if (PoseMath::Normalize(nb.state.writtenRot)) {
+      nb.state.rotated = WriteRotation(nb.state.bone, nb.state.writtenRot);
+      boneTouched = boneTouched || nb.state.rotated;
+     }
+    }
+   }
+   if (bt.hasScale && canScale &&
+       (std::abs(scaleRatio.x - 1.f) > 0.005f || std::abs(scaleRatio.y - 1.f) > 0.005f || std::abs(scaleRatio.z - 1.f) > 0.005f) &&
+       Value(LocalScale, nb.state.bone, nb.state.baseScale) && PoseMath::Finite(nb.state.baseScale)) {
+    nb.state.writtenScale = {
+     nb.state.baseScale.x * scaleRatio.x,
+     nb.state.baseScale.y * scaleRatio.y,
+     nb.state.baseScale.z * scaleRatio.z
+    };
+    if (PoseMath::Finite(nb.state.writtenScale)) {
+     void* args[]{&nb.state.writtenScale};
+     Call(SetLocalScale, nb.state.bone, args, &nb.state.scaled);
+     boneTouched = boneTouched || nb.state.scaled;
+    }
+   }
+   if (boneTouched) ++appliedBones;
+  }
+  if (w.blush > 0.001f) {
+   ApplyAhegaoBlush(w.blush, ahegao.settings.blushIndex);
+  }
+  const std::string roleName = CharacterNames::Name(ahegao.identity);
+  ahegao.status = ahegao.mouthYielded
+   ? ("原生動作表情重播：" + roleName + "（嘴部吸附優先）")
+   : ("原生動作表情重播：" + roleName + "（" + std::to_string(appliedBones) + " 骨架）");
+  return;
+ }
+
  const bool useSculptedMouth = !mouthOwned && w.presetMouthGate > 0.001f;
  const float liveMouthW = (!mouthOwned && !useSculptedMouth && w.mouth > 0.001f)
   ? AhegaoExpression::BreathingMouthWeight(w.mouth, w.climax, w.clock)

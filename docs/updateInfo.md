@@ -1,3 +1,77 @@
+## 4.9.0（2026-12-14）
+
+- 全面開放**任意非管理員角色作為主控**，升級配對動畫為**`(主控 -> 互動角色)` 雙鍵參數儲存**，並將射精液體與陰莖控制嚴格限定為男性管理員主控（`src/preset_settings.h`、`src/imported_animation.h`、`src/paired_animations.h`、`src/paired_runtime.inc`、`src/diagnostic.cpp`、`src/fbx_import.inc`、`src/group_playback.inc`、`src/ejaculation_liquid_runtime.inc`、`src/controlled_visibility_runtime.inc`、`src/mouth_contact_runtime.inc`、`src/overlay_panel.cpp`、`src/language_catalog.h`、`ui/index.html`、`ui/translations.tsv`、`ui/language-catalog.js`、`src/runtime_simulation_tests.cpp`）：
+  - **全面開放任意角色為主控**：放寬原先僅限 `chr_0002_endminm`／`chr_0003_endminf` 的主控檢查（`Presets::ValidCharacter`），任意上場幹員皆可作為主控播放動畫、匯入專屬主控 FBX／VMD、調整骨架／支點、啟用主控胸晃、VR 與群 P 分身；遊戲內面板與網頁 UI 動態顯示實際主控角色名稱。
+  - **雙鍵配對參數儲存與通用主控動畫重用**：同一個配對動畫（例如「動畫甲」）現在可在單一配對與快捷鍵槽位底下獨立保存多組 `A->B`、`A->C`、`B->A`、`B->C` 雙方參數（`VariantKey`，100% 向下相容舊版僅以配角為鍵的存檔）；在開啟「所有角色通用動畫」時，主控動畫亦可跨角色重用，並依序優先載入精準 `(主控->配角)` → 同配角參數 → 基準參數。
+  - **射精與陰莖控制限男性管理員**：射精液體（自動高潮與手動測試，含群 P 分身）、僅陰莖顯示與嘴部／骨盆陰莖吸附皆明確判定當前主控為 `chr_0002_endminm`（`Presets::MaleAdministrator`）才啟用，非男管主控自動略過且不報錯。
+  - 同步重編更新 `EAI.Launcher.exe` 至 `4.9.0`。
+- 通過 `4.9.0` Release 編譯（`Endfield.Interaction.dll`、`EAI.Launcher.exe`）、`runtime_simulation_tests`（含非管理員主控、雙鍵配對儲存／JSON 往返／重用、跨主控動畫與限男管射精回歸測試）、`language_tests`、`panel_layout_tests`、4 項 Node UI／翻譯測試與部署檔案 SHA-256 核對；暫存建置目錄已移至 `artifacts/trash/`（尚未於遊戲實機驗證）。
+- 4.8.9 回退檔位於 `artifacts/rollback/4.8.9`（排除 `mod/`、快取、個人工作台設定與日誌）。
+
+## 4.8.9（2026-12-13）
+
+- 升級「角色原生表情動畫」中 `[動作]`（Unity `AnimationClip`）為 **1:1 全臉部骨架原汁重播**，解決壓縮為工作台 12 滑桿後在無 SMC 角色（如生成角色／未啟用 SMC 角色）上眼皮無法完全閉合、笑眼弧度與嘴型失真的問題（`src/native_facial_anim.h`、`src/native_facial_anim_runtime.inc`、`src/ahegao_expression_runtime.inc`、`src/diagnostic.cpp`、`src/ahegao_expression_tests.cpp`）：
+  - **全臉部 33 格逐骨架採樣（`BoneTrack`）**：`NfSampleUnityClipFacial` 採樣 `[動作]` 時，完整擷取 `Bip001_Head` 下全部臉部骨架（眼皮、睫毛、瞳孔／眼球、眉骨、眉線、8 段上下唇、嘴角、臉頰、下牙／上牙、下巴、舌頭等，自動排除頭髮／角／耳飾），以各骨架相對父骨的局部位移、旋轉與縮放倍率（如張口下牙 Y 軸壓扁）換算至標準化頭部基底座標，確保父子骨架絕不雙重套用且可跨角色依眼距／嘴寬比例自然縮放。
+  - **1:1 原汁重播並保留工作台與口交優先權**：播放／拖曳或套用 `[動作]` 項目時，直接於 `PumpAhegao` 還原全臉部骨架姿勢（同時於工作台同步近似滑桿數值並暫停原生自動眨眼幹擾）；嘴部吸附互動啟用時自動禮讓嘴／唇／牙／舌骨架；當玩家手動微調任意工作台滑桿、切換槽位或重置表情時自動無縫交還給工作台控制。
+  - 同步重編更新 `EAI.Launcher.exe` 至 `4.8.9`。
+- 通過 `4.8.9` Release 編譯（`Endfield.Interaction.dll`、`EAI.Launcher.exe`）、`ahegao_expression_tests`（含臉部骨架白名單過濾與 `BoneTrack` 位置／最短路徑旋轉／縮放插值回歸測試）與 4 項 Node 測試與部署檔案 SHA-256 核對；暫存建置目錄已移至 `artifacts/trash/`（尚未於遊戲實機驗證）。
+- 4.8.8 回退檔位於 `artifacts/rollback/4.8.8`（排除 `mod/`、快取、個人工作台設定與日誌）。
+
+## 4.8.8（2026-12-13）
+
+- 修正「角色原生表情動畫」中 `[動作]`（Unity `AnimationClip`）臉部採樣與工作台套用時出現下排牙齒穿出下巴、臉部幅度失真及純肢體動作誤入選單的問題（`src/expression_studio.h`、`src/native_facial_anim_runtime.inc`、`src/ahegao_expression_tests.cpp`）：
+  - **修正下巴位移反向與下排牙齒未向內退縮之結構 Bug**：`SynthesizeFallbackMouth` 在下唇向下張口（`lowerCenterUpMm < 0`）時原先誤將下巴往上推（`- 0.35 * min(0, lowerCenterUpMm)`），改為正確隨張口向下並微向後退；`BuildSpecFromStudioSlot` 在下排牙齒下降時同步向口腔內側退縮（`teethFwdMm` 不得前突），避免下排牙齒穿出下巴表面。
+  - **修正 `[動作]` 採樣基準姿勢、頭部座標系與通道比例**：`NfSampleUnityClipFacial` 改以該動作自身 `t = 0` 影格為中性基準（不再受採樣瞬間場上活體待機／眨眼偏移污染），每影格以 `ResolveBoneHeadSpace` 計算完整 `Bip001_Head` 空間位移與精確骨架比對（不再誤算睫毛／附屬骨架），以實測眼眶開合高度校準 `eyeClose`、修正眉頭傾斜分母與有號下顎張角（`jawOpenAxis` 投影）、加入眼球視線（`gazeUp`／`gazeDown`／`gazeCross`）擷取並限制下牙安全範圍。
+  - **動態變化門檻剔除純肢體動作**：改以 25 格動態變化幅（`max - min`）判定是否含真實臉部動畫，自動剔除 `battle_loop`、`interact_sit_*`、`relax_loop`、`turn_r` 等僅因靜態基準差而誤入選單的無表情肢體動作。
+  - 同步重編更新 `EAI.Launcher.exe` 至 `4.8.8`。
+- 通過 `4.8.8` Release 編譯（`Endfield.Interaction.dll`、`EAI.Launcher.exe`）、`ahegao_expression_tests`（含下巴位移方向與下牙內縮防穿模回歸測試）與 4 項 Node 測試與部署檔案 SHA-256 核對；暫存建置目錄已移至 `artifacts/trash/`（尚未於遊戲實機驗證）。
+- 4.8.7 回退檔位於 `artifacts/rollback/4.8.7`（排除 `mod/`、快取、個人工作台設定與日誌）。
+
+## 4.8.7（2026-12-13）
+
+- 新增 **角色 `Animator` `AnimationClip` 免等待表情掃描與無感採樣**，可直接掃出特殊待機（`sp_idle`／`relax`）與背後視角反應（`react`）等內建全身動作中的臉部動畫並提供完整時間軸（`src/native_facial_anim.h`、`src/native_facial_anim_runtime.inc`、`src/ahegao_expression_tests.cpp`）：
+  - **主動掃描角色 `Animator` 與記憶體中之 `AnimationClip`**：掃描時直接讀取場上主控、隊伍成員與已生成角色的 `Animator.runtimeAnimatorController.animationClips`（及 `Resources.FindObjectsOfTypeAll(AnimationClip)`），同時檢查 `AnimationClip.events` 是否附帶 `FacialMorph`／`Emotion` 事件標籤；依角色優先列為 `[動作] <名稱> (片長)`。
+  - **單幀無感 25 點採樣（`AnimationClip.SampleAnimation`）**：點選或驗證 `[動作]` 項目時，於單一邏輯幀內先快照角色全身骨架、呼叫 `SampleAnimation` 沿 `0 ～ 片長` 均勻採樣 25 格臉部骨架位移（眼皮閉合／笑眼、眉型升降／眉頭傾斜、嘴唇上下／嘴角升降拉寬／下顎張合），再於同幀立即還原全部骨架（畫面零抖動）；自動剔除無臉部變化的純肢體動作，有臉部變化的動作直接轉成可播放／可拖曳時間軸的工作台曲線。
+  - 同步重編更新 `EAI.Launcher.exe` 至 `4.8.7`。
+- 通過 `4.8.7` Release 編譯（`Endfield.Interaction.dll`、`EAI.Launcher.exe`）、`ahegao_expression_tests`（含 `ClipKind::UnityClip` 格式化與採樣曲線反映回歸測試）與 4 項 Node 測試與部署檔案 SHA-256 核對；暫存建置目錄已移至 `artifacts/trash/`（尚未於遊戲實機驗證）。
+- 4.8.6 回退檔位於 `artifacts/rollback/4.8.6`（排除 `mod/`、快取、個人工作台設定與日誌）。
+
+## 4.8.6（2026-12-13）
+
+- 逐一盤點遊戲實機掃出之 322 項原生表情控制名稱，補齊所有未覆蓋之口型／眼眉控制映射並過濾道具車殘留項目（`src/native_facial_anim.h`、`src/native_facial_anim_runtime.inc`、`src/ahegao_expression_tests.cpp`）：
+  - **補齊情緒母音與音素控制**：支援 `mouth_<a/i/u/e/o>_<emotion>_ctrl`（23 項帶情緒母音）、`mouth_eeebs`、`mouth_wuu*`、`mouth_shch*`、`mouth_FV*`、`mouth_pbm*` 等全套口型。
+  - **補齊日文／拼音與特化表情控制**：新增 `jitome`（半瞇眼）、`deyi`（得意笑眼）、`kusyo`（苦笑眼）、`komari`（困擾眉／嘴）、`tan_`（嘆氣嘴）、`tired*`（疲憊喘氣）、`fightidle`／`sprint`（緊繃／衝刺）、`think*`（思考）、`eye_offset_u/d`（視線上下）、`eye_scale_d`（縮瞳）、`mouth_offset_u/d`、`mouth_scale_u/d` 與 `other_squint_M_ctrl`。
+  - **於標籤掃描階段同步套用過濾**：於 `NfRegisterFromGameplayTag` 套用 `NfShouldAcceptMorphPath`，清除通用組中的 35 個非角色道具車（`smallcar_*`）項目並將快取升為 `version: 3`。
+  - 同步重編更新 `EAI.Launcher.exe` 至 `4.8.6`。
+- 通過 `4.8.6` Release 編譯（`Endfield.Interaction.dll`、`EAI.Launcher.exe`）、`ahegao_expression_tests`（含 27 項新增控制覆蓋回歸測試）與 4 項 Node 測試與部署檔案 SHA-256 核對；暫存建置目錄已移至 `artifacts/trash/`（尚未於遊戲實機驗證）。
+- 4.8.5 回退檔位於 `artifacts/rollback/4.8.5`（排除 `mod/`、快取、個人工作台設定與日誌）。
+
+## 4.8.5（2026-12-13）
+
+- 補齊角色無 SMC 骨架快取（例如生成角色）時之終末地原生情緒關鍵字映射（`src/native_facial_anim.h`、`src/ahegao_expression_tests.cpp`）：
+  - 針對 `laugh`（大笑張口＋嘴角上揚＋笑眼）、`favour`／`care`／`confidence`（微笑）、`shy`（害羞微笑＋紅暈）、`tsundere`／`contempt`／`despise`／`disdain`（傲嬌／嫌棄皺眉嘟嘴）、`pain`／`injured`／`vertigo`（疼痛閉眼張口）與 `surprise`／`afraid`（驚訝張口縮瞳）補齊眼／眉／嘴工作台數值映射，使生成角色套用 `laugha` 等共用情緒時嘴部與眼眉皆能正確反映。
+  - 同步重編更新 `EAI.Launcher.exe` 至 `4.8.5`。
+- 通過 `4.8.5` Release 編譯（`Endfield.Interaction.dll`、`EAI.Launcher.exe`）、`ahegao_expression_tests`（含 `laugha` 5 控制項完整映射回歸測試）與 4 項 Node 測試與部署檔案 SHA-256 核對（尚未於遊戲實機驗證）。
+- 4.8.4 回退檔位於 `artifacts/rollback/4.8.4`（排除 `mod/`、快取、個人工作台設定與日誌）。
+
+## 4.8.4（2026-12-13）
+
+- 修正「角色原生表情動畫」因 `CheckExistsJson` 回傳 `mode=0` 未過濾空殼標籤、以及靜態 `Emotion` 顯示反灰播放按鈕造成誤解的問題（`src/native_facial_anim_runtime.inc`、`src/overlay_panel.cpp`）：
+  - **切換角色時即時驗證並自動移除空殼項目**：新增 `NfValidateCharacterClips`，在選定角色時即時以實際載入器驗證該角色所有表情項目，自動剔除遊戲內無對應檔案的空殼標籤，並將所有真實可用項目的片長與快取同步寫回 `native_facial_cache.json`。
+  - **角色排序與靜態表情介面優化**：個別角色優先列出具時間軸的動態 `Animation`（通用組優先列出 `Emotion`）；選到無時間軸的靜態 `Emotion`／`Pose` 時隱藏反灰的「播放表情動畫」與「動畫播放軸」，直接顯示可點擊的「套用目前影格至工作台」按鈕。
+  - 同步重編更新 `EAI.Launcher.exe` 至 `4.8.4`。
+- 通過 `4.8.4` Release 編譯（`Endfield.Interaction.dll`、`EAI.Launcher.exe`）、`panel_layout_tests`、`ahegao_expression_tests` 與 4 項 Node 測試與部署檔案 SHA-256 核對（尚未於遊戲實機驗證）。
+- 4.8.3 回退檔位於 `artifacts/rollback/4.8.3`（排除 `mod/`、快取、個人工作台設定與日誌）。
+
+## 4.8.3（2026-12-13）
+
+- 改善「角色原生表情動畫」掃描過濾與靜態情緒分類（`src/native_facial_anim.h`、`src/native_facial_anim_runtime.inc`、`src/ahegao_expression_tests.cpp`）：
+  - **以 `ResourceManager.CheckExistsJson` 過濾空殼標籤**：在 `GameplayTag` 掃描後自動偵測 `CheckExistsJson` 路徑格式並剔除遊戲中無實際檔案的殘留標籤（如舊命名與未實作戰鬥標籤）及非角色道具（`smallcar_*`），避免選單中混入大量載入失敗且變灰的無效項目；同時將本地快取升為 `version: 2` 以自動清除舊快取。
+  - **置頂「通用情緒／表情（全角色適用）」並補齊角色別名歸類**：將 88 種全角色共用的待機／微笑／生氣／傲嬌／害羞等靜態情緒（`smile01`、`happyl/m/s`、`angryl/m/s`、`tsunderea`、`shya` 等）移至角色選單最上方，並修正 `purrchena*`／`chenanim*`（陳千語）、`dapananim*`（大潘）與 `pelicathink*`（佩麗卡）歸類；靜態表情套用後明確顯示「靜態表情已套用（無時間軸）」狀態。
+  - 同步重編更新 `EAI.Launcher.exe` 至 `4.8.3`。
+- 通過 `4.8.3` Release 編譯（`Endfield.Interaction.dll`、`EAI.Launcher.exe`）、`ahegao_expression_tests`（含新角色別名歸類測試）與全部單元測試與部署檔案 SHA-256 核對；暫存建置目錄已移至 `artifacts/trash/`（尚未於遊戲實機驗證）。
+- 4.8.2 回退檔位於 `artifacts/rollback/4.8.2`（排除 `mod/`、快取、個人工作台設定與日誌）。
+
 ## 4.8.2（2026-12-13）
 
 - 修正 Ryu 模型在「主控僅陰莖顯示」模式下身體出現巨大環狀拉絲殘影的問題（`src/efmi_bridge.h`、`src/external_mesh.h`、`src/controlled_visibility_runtime.inc`、`src/external_mesh_tests.cpp`）：
